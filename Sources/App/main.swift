@@ -156,6 +156,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         overlay?.enabled = enabled
     }
 
+    @objc private func chooseSystemSlider(_ item: NSMenuItem) {
+        if let menu = statusItem.menu {
+            menu.items.first(where: { $0.action == #selector(toggleTimelinePreview(_:)) })?.state = .off
+        }
+        overlay?.setSystemSlider(SystemSlider(rawValue: item.tag))
+    }
+
     @objc private func revealApplication() {
         NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
     }
@@ -228,6 +235,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
                 item.tag = index
                 item.target = self
                 item.state = running == app ? .on : .off
+            }
+            group.submenu = submenu
+            appendMenuItem(group, to: menu)
+        }
+
+        let availableSliders = SystemSlider.allCases.filter { $0.value != nil }
+        if !availableSliders.isEmpty {
+            let group = NSMenuItem(title: "Control Strip", action: nil, keyEquivalent: "")
+            let submenu = NSMenu()
+            let automatic = submenu.addItem(withTitle: "Automatic Controls", action: #selector(chooseSystemSlider(_:)), keyEquivalent: "")
+            automatic.target = self
+            automatic.state = overlay?.systemSlider == nil ? .on : .off
+            for slider in availableSliders {
+                let item = submenu.addItem(withTitle: slider.title, action: #selector(chooseSystemSlider(_:)), keyEquivalent: "")
+                item.target = self
+                item.tag = slider.rawValue
+                item.state = overlay?.systemSlider == slider ? .on : .off
             }
             group.submenu = submenu
             appendMenuItem(group, to: menu)

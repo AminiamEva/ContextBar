@@ -3,6 +3,32 @@ import ApplicationServices
 import CoreGraphics
 import Geometry
 
+enum SystemSlider: Int, CaseIterable {
+    case volume = 1
+    case brightness = 2
+
+    var title: String {
+        switch self {
+        case .volume: return "Volume Slider"
+        case .brightness: return "Brightness Slider"
+        }
+    }
+
+    var value: CGFloat? {
+        switch self {
+        case .volume: return AudioControls.volume.map { CGFloat($0) }
+        case .brightness: return BuiltInBrightness.level.map { CGFloat($0) }
+        }
+    }
+
+    func set(_ value: CGFloat) -> Bool {
+        switch self {
+        case .volume: return AudioControls.setVolume(Float(value))
+        case .brightness: return BuiltInBrightness.set(Float(value))
+        }
+    }
+}
+
 final class MenuBarOverlay: NSObject {
     private let anchor: NSStatusBarButton
     private var panels: [NSPanel] = []
@@ -13,6 +39,7 @@ final class MenuBarOverlay: NSObject {
     private var focusObserver: FocusObserver?
     private var timelineEnabled = false
     private var previewTimeline = false
+    private(set) var systemSlider: SystemSlider?
     private var previewProgress: CGFloat = 0.42
     private var touchProgress: CGFloat?
     private var pointerProgress: CGFloat?
@@ -96,7 +123,16 @@ final class MenuBarOverlay: NSObject {
 
     func setPreviewTimeline(_ enabled: Bool) {
         previewTimeline = enabled
-        if enabled { previewProgress = 0.42 }
+        if enabled {
+            previewProgress = 0.42
+            systemSlider = nil
+        }
+        refreshNow()
+    }
+
+    func setSystemSlider(_ slider: SystemSlider?) {
+        systemSlider = slider
+        previewTimeline = false
         refreshNow()
     }
 
@@ -267,6 +303,12 @@ final class MenuBarOverlay: NSObject {
 
         let spans = MenuBarGeometry.availableSpans(in: bar, after: menus, before: items, excluding: cutout)
         if let layout = MenuBarGeometry.timeline(in: spans) {
+            if let systemSlider, let value = systemSlider.value {
+                show(layout, progress: value)
+                usingInline = true
+                statusMessage = "\(systemSlider.title) is active."
+                return
+            }
             if previewTimeline {
                 show(layout, progress: previewProgress)
                 usingInline = true
@@ -312,6 +354,11 @@ final class MenuBarOverlay: NSObject {
         let height = NSStatusBar.system.thickness
         let rect = CGRect(x: 0, y: 0, width: 104, height: height)
         if let layout = MenuBarGeometry.timeline(in: [rect]) {
+            if let systemSlider, let value = systemSlider.value {
+                showCompact(layout, progress: value)
+                statusMessage = "\(systemSlider.title) is in the compact menu bar strip."
+                return
+            }
             if previewTimeline {
                 showCompact(layout, progress: previewProgress)
                 statusMessage = "Timeline preview is in the compact menu bar strip."
@@ -365,6 +412,7 @@ final class MenuBarOverlay: NSObject {
             let x = screenX - origin.x + slice.frame.minX
             self.movePointer(in: layout, x: x, commit: commit)
         }
+        if let systemSlider, progress != nil { view.toolTip = systemSlider.title }
         view.frame = CGRect(origin: .zero, size: CGSize(width: layout.logicalWidth, height: slice.frame.height))
         view.autoresizingMask = [.height]
         button.addSubview(view)
@@ -404,6 +452,7 @@ final class MenuBarOverlay: NSObject {
             }
             let view = StripSegmentView(slice: slice, logicalWidth: layout.logicalWidth,
                                         firstControl: firstControl, controls: controls, progress: progress)
+            if let systemSlider, progress != nil { view.toolTip = systemSlider.title }
             view.actionInvoked = { [weak self] action in
                 guard let self, self.layoutVersion == version else { return }
                 self.actionInvoked?(action)
@@ -439,7 +488,9 @@ final class MenuBarOverlay: NSObject {
     }
 
     private func commitProgress(_ fraction: CGFloat) {
-        if previewTimeline {
+        if let systemSlider, systemSlider.set(fraction) {
+            committedProgress = fraction
+        } else if previewTimeline {
             previewProgress = fraction
             committedProgress = fraction
         } else if timeline?.seek(to: fraction) == true {
