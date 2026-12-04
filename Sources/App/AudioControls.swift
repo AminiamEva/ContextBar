@@ -16,10 +16,7 @@ enum AudioControls {
         return device
     }
 
-    static var canChangeVolume: Bool {
-        guard let output else { return false }
-        return !volumeAddresses(for: output).isEmpty
-    }
+    static var canChangeVolume: Bool { volume != nil }
 
     static var volume: Float32? { output.flatMap { volume(of: $0) } }
 
@@ -65,12 +62,19 @@ enum AudioControls {
             value = max(0, min(1, value + change))
             if write(output, &property, &value) { changed = true }
         }
+        if changed, change > 0, muteState(of: output) == true {
+            return setMute(false, on: output)
+        }
         return changed
     }
 
     static func toggleMute() -> Bool {
         guard let output, let muted = muteState(of: output) else { return false }
-        var value: UInt32 = muted ? 0 : 1
+        return setMute(!muted, on: output)
+    }
+
+    private static func setMute(_ muted: Bool, on output: AudioDeviceID) -> Bool {
+        var value: UInt32 = muted ? 1 : 0
         var changed = false
         for var property in muteAddresses(for: output) {
             if write(output, &property, &value) { changed = true }

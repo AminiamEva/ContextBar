@@ -42,6 +42,7 @@ final class MenuBarOverlay: NSObject {
     private var timelineEnabled = false
     private var previewTimeline = false
     private(set) var systemSlider: SystemSlider?
+    private(set) var showsSystemControls = false
     private var previewProgress: CGFloat = 0.42
     private var touchProgress: CGFloat?
     private var pointerProgress: CGFloat?
@@ -84,6 +85,9 @@ final class MenuBarOverlay: NSObject {
     }
     var layoutDidInvalidate: (() -> Void)?
     var actionInvoked: ((BarAction) -> Void)?
+    private(set) var actionApplication: NSRunningApplication?
+    var layoutDidUpdate: (() -> Void)?
+    var sliderActionFinished: ((String, Bool) -> Void)?
     var pinnedActions: (() -> [BarAction])?
     var enabled = true {
         didSet {
@@ -136,12 +140,14 @@ final class MenuBarOverlay: NSObject {
         if enabled {
             previewProgress = 0.42
             systemSlider = nil
+            showsSystemControls = false
         }
         refreshNow()
     }
 
-    func setSystemSlider(_ slider: SystemSlider?) {
+    func setSystemSlider(_ slider: SystemSlider?, showSystemControls: Bool) {
         systemSlider = slider
+        showsSystemControls = showSystemControls
         previewTimeline = false
         refreshNow()
     }
@@ -182,8 +188,8 @@ final class MenuBarOverlay: NSObject {
         if timelineEnabled, let fraction = touchProgress {
             return { [weak self] in
                 guard let self, self.layoutVersion == version else { return }
-                self.commitProgress(fraction)
-                if self.systemSlider != nil {
+                let accepted = self.commitProgress(fraction, report: true)
+                if accepted, self.systemSlider != nil {
                     self.draggingSystemSlider = true
                     self.lastSystemAdjustment = ProcessInfo.processInfo.systemUptime
                 }
@@ -274,16 +280,20 @@ final class MenuBarOverlay: NSObject {
     }
 
     private func updateLayout() {
+        defer { layoutDidUpdate?() }
         guard sessionActive, !sleeping else {
             statusMessage = "Menu bar display paused."
             return
         }
+        if let application = NSWorkspace.shared.frontmostApplication, application.processIdentifier != getpid() {
+            actionApplication = application
+        }
+        let frontmost = actionApplication.flatMap { $0.isTerminated ? nil : $0 }
         guard enabled else {
             focusObserver = nil
             statusMessage = "Inline controls are hidden. Actions are available in the ContextBar menu."
             return
         }
-        let frontmost = NSWorkspace.shared.frontmostApplication
         statusMessage = "Accessibility is required to locate the app menus."
         var usingInline = false
         defer {
@@ -336,7 +346,8 @@ final class MenuBarOverlay: NSObject {
             return
         }
         let items = MenuBarBounds.statusRects(anchorWindow: anchorWindow.windowNumber, anchorFrame: anchorFrame,
-                                             menuBar: bar, desktopTop: desktopTop)
+                                             menuBar: bar, desktopTop: desktopTop,
+                                             excludingWindows: Set(panels.map(\.windowNumber)))
         guard !items.isEmpty else {
             statusMessage = "Could not read the system status item bounds."
             return
@@ -356,7 +367,7 @@ final class MenuBarOverlay: NSObject {
                 statusMessage = "Timeline preview. Drag it or hold Option and slide along the top of the trackpad."
                 return
             }
-            if let player = MediaTimeline.find(in: frontmost), let progress = player.progress {
+            if !showsSystemControls, let player = MediaTimeline.find(in: frontmost), let progress = player.progress {
                 observeTimeline(player)
                 show(layout, progress: progress)
                 usingInline = true
@@ -365,9 +376,12 @@ final class MenuBarOverlay: NSObject {
             }
         }
 
-        let context = BarActions.context(for: frontmost)
-        let pinned = Array((pinnedActions?() ?? []).prefix(2))
-        let available = Array(context.prefix(2)) + pinned + BarActions.system() + Array(context.dropFirst(2))
+        let context = showsSystemControls ? [] : BarActions.context(for: frontmost)
+        let pinned: [BarAction] = showsSystemControls ? [] : Array((pinnedActions?() ?? []).prefix(2))
+        let system = BarActions.system()
+        let available = Array(context.prefix(3)) + Array(pinned.prefix(1))
+            + Array(system.prefix(2)) + Array(context.dropFirst(3))
+            + Array(pinned.dropFirst()) + Array(system.dropFirst(2))
         for count in stride(from: min(7, available.count), through: 1, by: -1) {
             if let layout = MenuBarGeometry.buttons(in: spans, count: count) {
                 displayedActions = Array(available.prefix(count))
@@ -406,7 +420,8 @@ final class MenuBarOverlay: NSObject {
                 statusMessage = "Timeline preview is in the compact menu bar strip."
                 return
             }
-            if AXIsProcessTrusted(), let app, let player = MediaTimeline.find(in: app), let progress = player.progress {
+            if !showsSystemControls, AXIsProcessTrusted(), let app,
+               let player = MediaTimeline.find(in: app), let progress = player.progress {
                 observeTimeline(player)
                 showCompact(layout, progress: progress)
                 statusMessage = "Playback timeline is in the compact menu bar strip."
@@ -414,8 +429,12 @@ final class MenuBarOverlay: NSObject {
             }
         }
 
-        let pinned = Array((pinnedActions?() ?? []).prefix(1))
-        let actions = Array((BarActions.context(for: app).prefix(2) + pinned + BarActions.system()).prefix(3))
+        let context = showsSystemControls ? [] : BarActions.context(for: app)
+        let pinned: [BarAction] = showsSystemControls ? [] : (pinnedActions?() ?? [])
+        let system = BarActions.system()
+        let available = Array(context.prefix(2)) + Array(system.prefix(1)) + Array(context.dropFirst(2)) + pinned
+            + Array(system.dropFirst(1))
+        let actions = Array(available.prefix(3))
         let reason = statusMessage
         showCompactButtons(actions)
         statusMessage = "Compact controls. Split layout: " + reason
@@ -454,15 +473,25 @@ final class MenuBarOverlay: NSObject {
     func verifyCompactButtonDispatch() -> Bool {
         hideStrip()
         let original = actionInvoked
-        var invoked: String?
-        actionInvoked = { invoked = $0.id }
+        var performed: [String] = []
+        actionInvoked = { _ = $0.perform() }
         defer {
             actionInvoked = original
             refreshNow()
         }
-        showCompactButtons([BarAction(id: "compact-test", symbol: "speaker.wave.2", title: "Test") { true }])
-        compactButtons.first?.button?.performClick(nil)
-        return invoked == "compact-test"
+        let controls = [
+            BarAction(id: "first", symbol: "1.circle", title: "First") {
+                performed.append("first")
+                return true
+            },
+            BarAction(id: "second", symbol: "2.circle", title: "Second") {
+                performed.append("second")
+                return true
+            }
+        ]
+        showCompactButtons(controls)
+        for item in compactButtons.prefix(controls.count) { item.button?.performClick(nil) }
+        return performed == ["first", "second"]
     }
 
     private func showCompact(_ layout: StripLayout, progress: CGFloat?) {
@@ -500,7 +529,7 @@ final class MenuBarOverlay: NSObject {
     @objc private func clickCompactSlider(_ sender: NSStatusBarButton) {
         guard timelineEnabled, let window = sender.window, sender.bounds.width > 0 else { return }
         let point = sender.convert(window.convertPoint(fromScreen: NSEvent.mouseLocation), from: nil)
-        commitProgress(min(1, max(0, point.x / sender.bounds.width)))
+        commitProgress(min(1, max(0, point.x / sender.bounds.width)), report: true)
         refreshProgress()
     }
 
@@ -511,7 +540,7 @@ final class MenuBarOverlay: NSObject {
         panel.backgroundColor = .clear
         panel.hasShadow = false
         panel.collectionBehavior = [.canJoinAllSpaces, .ignoresCycle, .fullScreenAuxiliary]
-        panel.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.statusWindow)) - 1)
+        panel.level = .statusBar
         return panel
     }
 
@@ -564,20 +593,29 @@ final class MenuBarOverlay: NSObject {
         }
 
         if commit {
-            if let fraction = pointerProgress { commitProgress(fraction) }
+            if let fraction = pointerProgress { commitProgress(fraction, report: true) }
             pointerProgress = nil
         }
         refreshProgress()
     }
 
-    private func commitProgress(_ fraction: CGFloat) {
-        if let systemSlider, systemSlider.set(fraction) {
-            committedProgress = fraction
+    @discardableResult
+    private func commitProgress(_ fraction: CGFloat, report: Bool = false) -> Bool {
+        let title: String
+        let accepted: Bool
+        if let systemSlider {
+            title = systemSlider.title
+            accepted = systemSlider.set(fraction)
         } else if previewTimeline {
+            title = "Timeline Preview"
             previewProgress = fraction
-            committedProgress = fraction
-        } else if timeline?.seek(to: fraction) == true {
-            committedProgress = fraction
+            accepted = true
+        } else {
+            title = "Playback Position"
+            accepted = timeline?.seek(to: fraction) == true
         }
+        if accepted { committedProgress = fraction }
+        if report { sliderActionFinished?(title, accepted) }
+        return accepted
     }
 }

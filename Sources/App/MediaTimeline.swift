@@ -91,8 +91,7 @@ final class MediaTimeline {
     }
 
     func seek(to fraction: CGFloat) -> Bool {
-        guard AXIsProcessTrusted(),
-              NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+        guard BarActions.canAct(on: pid),
               fraction.isFinite, (0...1).contains(fraction)
         else { return false }
         let value = NSNumber(value: lower + Double(fraction) * (upper - lower))

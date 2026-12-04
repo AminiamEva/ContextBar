@@ -43,7 +43,8 @@ enum MenuBarBounds {
         return rectangles.isEmpty ? boundedMenu.map { [$0] } : rectangles
     }
 
-    static func statusRects(anchorWindow: Int, anchorFrame: CGRect, menuBar: CGRect, desktopTop: CGFloat) -> [CGRect] {
+    static func statusRects(anchorWindow: Int, anchorFrame: CGRect, menuBar: CGRect, desktopTop: CGFloat,
+                            excludingWindows: Set<Int>) -> [CGRect] {
         guard anchorFrame.intersects(menuBar),
               let windows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]]
         else { return [] }
@@ -57,7 +58,7 @@ enum MenuBarBounds {
         var rectangles = [anchorFrame]
         for window in windows {
             guard let number = window[kCGWindowNumber as String] as? NSNumber,
-                  number.intValue != anchorWindow,
+                  number.intValue != anchorWindow, !excludingWindows.contains(number.intValue),
                   let layer = window[kCGWindowLayer as String] as? Int,
                   let bounds = window[kCGWindowBounds as String] as? [String: Any],
                   let quartzRect = CGRect(dictionaryRepresentation: bounds as CFDictionary)

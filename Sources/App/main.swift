@@ -19,6 +19,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     private var runningApplications: [NSRunningApplication] = []
     private var trackpadStatus = ""
     private var settingsHint = ""
+    private var lastActionStatus = ""
     private var lastPermissionCheck: Date?
     private var lastSettingsLaunch: (PrivacySettings, TimeInterval)?
     private var restarting = false
@@ -65,6 +66,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             overlay = MenuBarOverlay(anchor: button)
             overlay?.actionInvoked = { [weak self] action in self?.perform(action) }
             overlay?.layoutDidInvalidate = { [weak self] in self?.cancelTrackpadSelection() }
+            overlay?.layoutDidUpdate = { [weak self] in
+                guard let self, self.modifierMonitor.optionDown else { return }
+                self.optionChanged(true)
+            }
+            overlay?.sliderActionFinished = { [weak self] title, accepted in
+                self?.actionFinished(title, accepted: accepted)
+            }
             pressMonitor.prepareAction = { [weak self] in self?.prepareTrackpadPress() }
             pressMonitor.pressEnded = { [weak self] in self?.overlay?.finishTrackpadDrag() }
             overlay?.pinnedActions = { [weak self] in self?.pinned.actions() ?? [] }
@@ -130,6 +138,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         if !settingsHint.isEmpty {
             lines.append(settingsHint)
         }
+        if !lastActionStatus.isEmpty {
+            lines.append(lastActionStatus)
+        }
         let accessibility = AXIsProcessTrusted()
         let inputMonitoring = CGPreflightListenEventAccess()
         let optionVerified = modifierMonitor.optionInputVerified
@@ -161,7 +172,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         if let menu = statusItem.menu {
             menu.items.first(where: { $0.action == #selector(toggleTimelinePreview(_:)) })?.state = .off
         }
-        overlay?.setSystemSlider(SystemSlider(rawValue: item.tag))
+        overlay?.setSystemSlider(SystemSlider(rawValue: item.tag), showSystemControls: item.tag == -1)
     }
 
     @objc private func revealApplication() {
@@ -181,7 +192,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     func menuWillOpen(_ menu: NSMenu) {
         dynamicMenuItems.forEach { menu.removeItem($0) }
         dynamicMenuItems.removeAll(keepingCapacity: true)
-        let app = NSWorkspace.shared.frontmostApplication
+        let frontmost = NSWorkspace.shared.frontmostApplication
+        let app = frontmost?.processIdentifier == getpid() ? overlay?.actionApplication : frontmost
         menuActions.removeAll(keepingCapacity: true)
         if let level = AudioControls.volume {
             let item = NSMenuItem(title: "Volume", action: nil, keyEquivalent: "")
@@ -242,21 +254,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         }
 
         let availableSliders = SystemSlider.allCases.filter { $0.value != nil }
-        if !availableSliders.isEmpty {
-            let group = NSMenuItem(title: "Control Strip", action: nil, keyEquivalent: "")
-            let submenu = NSMenu()
-            let automatic = submenu.addItem(withTitle: "Automatic Controls", action: #selector(chooseSystemSlider(_:)), keyEquivalent: "")
-            automatic.target = self
-            automatic.state = overlay?.systemSlider == nil ? .on : .off
-            for slider in availableSliders {
-                let item = submenu.addItem(withTitle: slider.title, action: #selector(chooseSystemSlider(_:)), keyEquivalent: "")
-                item.target = self
-                item.tag = slider.rawValue
-                item.state = overlay?.systemSlider == slider ? .on : .off
-            }
-            group.submenu = submenu
-            appendMenuItem(group, to: menu)
+        let group = NSMenuItem(title: "Control Strip", action: nil, keyEquivalent: "")
+        let submenu = NSMenu()
+        let automatic = submenu.addItem(withTitle: "Automatic Controls", action: #selector(chooseSystemSlider(_:)), keyEquivalent: "")
+        automatic.target = self
+        automatic.state = overlay?.systemSlider == nil && overlay?.showsSystemControls != true ? .on : .off
+        let system = submenu.addItem(withTitle: "System Buttons", action: #selector(chooseSystemSlider(_:)), keyEquivalent: "")
+        system.target = self
+        system.tag = -1
+        system.state = overlay?.showsSystemControls == true ? .on : .off
+        for slider in availableSliders {
+            let item = submenu.addItem(withTitle: slider.title, action: #selector(chooseSystemSlider(_:)), keyEquivalent: "")
+            item.target = self
+            item.tag = slider.rawValue
+            item.state = overlay?.systemSlider == slider ? .on : .off
         }
+        group.submenu = submenu
+        appendMenuItem(group, to: menu)
 
         let manage = NSMenuItem(title: "Manage Pinned Apps", action: nil, keyEquivalent: "")
         manage.submenu = pinned.managementMenu()
@@ -274,7 +288,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     }
 
     @objc private func changeVolume(_ sender: NSSlider) {
-        _ = AudioControls.setVolume(sender.floatValue)
+        actionFinished("Volume", accepted: AudioControls.setVolume(sender.floatValue))
     }
 
     @objc private func switchApplication(_ sender: NSMenuItem) {
@@ -293,12 +307,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     }
 
     private func perform(_ action: BarAction) {
-        if !action.perform() {
-            settingsHint = "\(action.title) is unavailable in the current app or device."
-            showStartupPanel()
-        } else if action.id == "mute" {
+        let accepted = action.perform()
+        actionFinished(action.title, accepted: accepted)
+        if action.id == "mute" || action.id == "volume-up" || !accepted {
             overlay?.invalidate()
         }
+    }
+
+    private func actionFinished(_ title: String, accepted: Bool) {
+        lastActionStatus = accepted ? "Last action: \(title) — accepted." : "Last action: \(title) — unavailable."
+        statusItem.button?.toolTip = lastActionStatus
+        updateStartupPanel()
     }
 
     private func optionChanged(_ down: Bool) {
@@ -308,7 +327,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         let image = NSImage(systemSymbolName: name, accessibilityDescription: label)
         statusItem.button?.image = image
         statusItem.button?.title = image == nil ? "CB" : ""
-        statusItem.button?.toolTip = label
+        statusItem.button?.toolTip = !down && !lastActionStatus.isEmpty ? lastActionStatus : label
         statusItem.button?.contentTintColor = down ? .controlAccentColor : nil
         if down, let overlay, overlay.trackpadControlCount > 0 {
             let result = touchBackend.start(topFraction: Float(topPercentage) / 100,
@@ -444,18 +463,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     private func verifyInlineButtonDispatch() -> Bool {
         guard let layout = MenuBarGeometry.buttons(in: [CGRect(x: 0, y: 0, width: 110, height: 30)], count: 2),
               let slice = layout.slices.first else { return false }
+        var performed: [String] = []
         let actions = [
-            BarAction(id: "first", symbol: "1.circle", title: "First") { true },
-            BarAction(id: "second", symbol: "2.circle", title: "Second") { true }
+            BarAction(id: "first", symbol: "1.circle", title: "First") {
+                performed.append("first")
+                return true
+            },
+            BarAction(id: "second", symbol: "2.circle", title: "Second") {
+                performed.append("second")
+                return false
+            }
         ]
         let segment = StripSegmentView(slice: slice, logicalWidth: layout.logicalWidth,
                                        firstControl: 0, controls: actions, progress: nil)
-        var invoked: [String] = []
-        segment.actionInvoked = { action in invoked.append(action.id) }
+        segment.actionInvoked = { [weak self] in self?.perform($0) }
         let buttons = segment.subviews.compactMap { $0 as? NSButton }
-        guard buttons.count == 2 else { return false }
+        segment.layoutSubtreeIfNeeded()
+        guard buttons.count == 2, buttons.allSatisfy({ button in
+            segment.hitTest(NSPoint(x: button.frame.midX, y: button.frame.midY)) === button
+        }) else { return false }
+        buttons[0].performClick(nil)
+        guard lastActionStatus == "Last action: First — accepted." else { return false }
         buttons[1].performClick(nil)
-        return invoked == ["second"]
+        return performed == ["first", "second"] && lastActionStatus == "Last action: Second — unavailable."
     }
 
     private func runSmokeTest(markerPath: String) {
