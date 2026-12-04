@@ -10,6 +10,7 @@ final class ModifierMonitor: NSObject {
     private var sessionActive = true
     private var sleeping = false
     private var receivedOptionEvent = false
+    private var inputMonitoringAtAttachment: Bool?
     private var state = OptionActivation()
     var optionDidChange: ((Bool) -> Void)?
     var statusDidChange: (() -> Void)?
@@ -49,15 +50,20 @@ final class ModifierMonitor: NSObject {
     deinit { detach() }
 
     func refreshPermission() {
-        let canListen = sessionActive && !sleeping && (CGPreflightListenEventAccess() || AXIsProcessTrusted())
-        if canListen, let tap, CGEvent.tapIsEnabled(tap: tap) {
+        let inputMonitoring = CGPreflightListenEventAccess()
+        let canListen = sessionActive && !sleeping && (inputMonitoring || AXIsProcessTrusted())
+        if canListen, inputMonitoringAtAttachment == inputMonitoring,
+           let tap, CGEvent.tapIsEnabled(tap: tap) {
             statusDidChange?()
             return
         }
         resetActivation()
         detach()
         receivedOptionEvent = false
-        if canListen { attach() }
+        if canListen {
+            attach()
+            if tap != nil { inputMonitoringAtAttachment = inputMonitoring }
+        }
         statusDidChange?()
     }
 
@@ -85,6 +91,7 @@ final class ModifierMonitor: NSObject {
         }
         runLoopSource = nil
         tap = nil
+        inputMonitoringAtAttachment = nil
     }
 
     fileprivate func handle(_ type: CGEventType, flags: CGEventFlags) {
@@ -103,7 +110,8 @@ final class ModifierMonitor: NSObject {
     }
 
     private func receive(optionHeld: Bool) {
-        if optionHeld, !receivedOptionEvent {
+        if optionHeld, !receivedOptionEvent,
+           let frontmost = NSWorkspace.shared.frontmostApplication, frontmost.processIdentifier != getpid() {
             receivedOptionEvent = true
             statusDidChange?()
         }
