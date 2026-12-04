@@ -315,7 +315,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     }
 
     private func actionFinished(_ title: String, accepted: Bool) {
-        lastActionStatus = accepted ? "Last action: \(title) — accepted." : "Last action: \(title) — unavailable."
+        lastActionStatus = accepted ? "Last action: \(title) — accepted." : "Last action: \(title) — could not confirm."
         statusItem.button?.toolTip = lastActionStatus
         updateStartupPanel()
     }
@@ -485,7 +485,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         buttons[0].performClick(nil)
         guard lastActionStatus == "Last action: First — accepted." else { return false }
         buttons[1].performClick(nil)
-        return performed == ["first", "second"] && lastActionStatus == "Last action: Second — unavailable."
+        return performed == ["first", "second"] && lastActionStatus == "Last action: Second — could not confirm."
     }
 
     private func runSmokeTest(markerPath: String) {

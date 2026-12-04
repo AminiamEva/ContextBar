@@ -367,7 +367,7 @@ final class MenuBarOverlay: NSObject {
                 statusMessage = "Timeline preview. Drag it or hold Option and slide along the top of the trackpad."
                 return
             }
-            if !showsSystemControls, let player = MediaTimeline.find(in: frontmost), let progress = player.progress {
+            if systemSlider == nil, !showsSystemControls, let player = MediaTimeline.find(in: frontmost), let progress = player.progress {
                 observeTimeline(player)
                 show(layout, progress: progress)
                 usingInline = true
@@ -390,9 +390,14 @@ final class MenuBarOverlay: NSObject {
                 displayedActions = Array(available.prefix(count))
                 show(layout, progress: nil)
                 usingInline = true
-                statusMessage = previewTimeline ? "There is not enough room for a timeline."
-                    : layout.slices.count == 2 ? "Controls are displayed on both sides of the cutout."
-                    : "Controls are displayed in one available menu bar area."
+                if let systemSlider {
+                    statusMessage = "\(systemSlider.title) is unavailable in the current layout or device."
+                } else if previewTimeline {
+                    statusMessage = "There is not enough room for a timeline."
+                } else {
+                    statusMessage = layout.slices.count == 2 ? "Controls are displayed on both sides of the cutout."
+                        : "Controls are displayed in one available menu bar area."
+                }
                 return
             }
         }
@@ -423,7 +428,7 @@ final class MenuBarOverlay: NSObject {
                 statusMessage = "Timeline preview is in the compact menu bar strip."
                 return
             }
-            if !showsSystemControls, AXIsProcessTrusted(), let app,
+            if systemSlider == nil, !showsSystemControls, AXIsProcessTrusted(), let app,
                let player = MediaTimeline.find(in: app), let progress = player.progress {
                 observeTimeline(player)
                 showCompact(layout, progress: progress)
@@ -440,7 +445,11 @@ final class MenuBarOverlay: NSObject {
         let actions = Array(available.prefix(3))
         let reason = statusMessage
         showCompactButtons(actions)
-        statusMessage = "Compact controls. Split layout: " + reason
+        if let systemSlider {
+            statusMessage = "\(systemSlider.title) is unavailable on the current device."
+        } else {
+            statusMessage = "Compact controls. Split layout: " + reason
+        }
     }
 
     private func showCompactButtons(_ actions: [BarAction]) {
