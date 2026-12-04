@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import CoreGraphics
 import Geometry
 
 final class MenuBarOverlay: NSObject {
@@ -31,51 +32,55 @@ final class MenuBarOverlay: NSObject {
         panel.contentView = makeStrip()
 
         let workspace = NSWorkspace.shared.notificationCenter
-        workspace.addObserver(self, selector: #selector(invalidate), name: NSWorkspace.didActivateApplicationNotification, object: nil)
-        workspace.addObserver(self, selector: #selector(invalidate), name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
-        workspace.addObserver(self, selector: #selector(sessionResigned), name: NSWorkspace.sessionDidResignActiveNotification, object: nil)
-        workspace.addObserver(self, selector: #selector(sessionBecameActive), name: NSWorkspace.sessionDidBecomeActiveNotification, object: nil)
-        workspace.addObserver(self, selector: #selector(willSleep), name: NSWorkspace.willSleepNotification, object: nil)
-        workspace.addObserver(self, selector: #selector(didWake), name: NSWorkspace.didWakeNotification, object: nil)
+        workspace.addObserver(self, selector: #selector(environmentChanged(_:)), name: NSWorkspace.didActivateApplicationNotification, object: nil)
+        workspace.addObserver(self, selector: #selector(environmentChanged(_:)), name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
+        workspace.addObserver(self, selector: #selector(sessionResigned(_:)), name: NSWorkspace.sessionDidResignActiveNotification, object: nil)
+        workspace.addObserver(self, selector: #selector(sessionBecameActive(_:)), name: NSWorkspace.sessionDidBecomeActiveNotification, object: nil)
+        workspace.addObserver(self, selector: #selector(willSleep(_:)), name: NSWorkspace.willSleepNotification, object: nil)
+        workspace.addObserver(self, selector: #selector(didWake(_:)), name: NSWorkspace.didWakeNotification, object: nil)
 
         let notifications = NotificationCenter.default
-        notifications.addObserver(self, selector: #selector(invalidate), name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        notifications.addObserver(self, selector: #selector(environmentChanged(_:)), name: NSApplication.didChangeScreenParametersNotification, object: nil)
         if let window = anchor.window {
-            notifications.addObserver(self, selector: #selector(invalidate), name: NSWindow.didMoveNotification, object: window)
-            notifications.addObserver(self, selector: #selector(invalidate), name: NSWindow.didChangeOcclusionStateNotification, object: window)
+            notifications.addObserver(self, selector: #selector(environmentChanged(_:)), name: NSWindow.didMoveNotification, object: window)
+            notifications.addObserver(self, selector: #selector(environmentChanged(_:)), name: NSWindow.didChangeOcclusionStateNotification, object: window)
         }
         invalidate()
     }
 
-    @objc func invalidate() {
+    func invalidate() {
         panel.orderOut(nil)
         refreshTimer?.invalidate()
         guard sessionActive, !sleeping else { return }
         refreshTimer = Timer.scheduledTimer(timeInterval: 0.15, target: self,
-                                            selector: #selector(update), userInfo: nil, repeats: false)
+                                            selector: #selector(update(_:)), userInfo: nil, repeats: false)
     }
 
-    @objc private func sessionResigned() {
+    @objc private func environmentChanged(_ notification: Notification) {
+        invalidate()
+    }
+
+    @objc private func sessionResigned(_ notification: Notification) {
         sessionActive = false
         invalidate()
     }
 
-    @objc private func sessionBecameActive() {
+    @objc private func sessionBecameActive(_ notification: Notification) {
         sessionActive = true
         invalidate()
     }
 
-    @objc private func willSleep() {
+    @objc private func willSleep(_ notification: Notification) {
         sleeping = true
         invalidate()
     }
 
-    @objc private func didWake() {
+    @objc private func didWake(_ notification: Notification) {
         sleeping = false
         invalidate()
     }
 
-    @objc private func update() {
+    @objc private func update(_ timer: Timer) {
         refreshTimer = nil
         guard sessionActive, !sleeping, AXIsProcessTrusted(),
               let frontmost = NSWorkspace.shared.frontmostApplication,

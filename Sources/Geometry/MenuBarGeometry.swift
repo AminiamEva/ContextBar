@@ -1,4 +1,4 @@
-import Foundation
+import CoreGraphics
 
 public enum MenuBarGeometry {
     public static func overlayFrame(

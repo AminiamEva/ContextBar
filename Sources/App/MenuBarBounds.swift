@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import CoreGraphics
 
 enum MenuBarBounds {
     static func appKitRect(_ quartzRect: CGRect, desktopTop: CGFloat) -> CGRect {
