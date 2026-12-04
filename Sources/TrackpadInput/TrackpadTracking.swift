@@ -15,6 +15,7 @@ struct TrackpadTracking {
     private let controlCount: Int
     private var session = Session.armed
     private(set) var selection: Int?
+    private(set) var position: Float?
 
     init(topFraction: Float, controlCount: Int) {
         minimumY = 1 - topFraction
@@ -26,6 +27,7 @@ struct TrackpadTracking {
         case .lifted:
             session = .armed
             selection = nil
+            position = nil
         case .ambiguous:
             cancel()
         case let .contact(identifier, x, y, began):
@@ -49,11 +51,13 @@ struct TrackpadTracking {
                 return
             }
             selection = min(Int(x * Float(controlCount)), controlCount - 1)
+            position = x
         }
     }
 
     private mutating func cancel() {
         session = .cancelled
         selection = nil
+        position = nil
     }
 }

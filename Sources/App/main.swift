@@ -40,6 +40,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 item.state = percentage == topPercentage ? .on : .off
             }
             range.submenu = percentages
+            let preview = menu.addItem(withTitle: "Preview Timeline", action: #selector(toggleTimelinePreview(_:)), keyEquivalent: "")
+            preview.target = self
             let reveal = menu.addItem(withTitle: "Show ContextBar in Finder", action: #selector(revealApplication), keyEquivalent: "")
             reveal.target = self
             menu.addItem(.separator())
@@ -101,6 +103,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                 checkedAt: lastPermissionCheck)
     }
 
+    @objc private func toggleTimelinePreview(_ item: NSMenuItem) {
+        let preview = item.state != .on
+        item.state = preview ? .on : .off
+        overlay?.setPreviewTimeline(preview)
+    }
+
     @objc private func revealApplication() {
         NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
     }
@@ -121,11 +129,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         updateStatusItem()
         if down {
             let result = touchBackend.start(topFraction: Float(topPercentage) / 100,
-                                            controlCount: MenuBarOverlay.controls.count) { [weak self] index in
+                                            controlCount: MenuBarOverlay.controls.count,
+                                            continuous: overlay?.usesContinuousInput == true) { [weak self] index, position in
                 guard let self, self.modifierMonitor.optionDown else { return }
-                self.selection = index
-                self.overlay?.setSelection(index)
-                self.updateStatusItem()
+                self.overlay?.setSelection(index, position: position)
+                let nextSelection = self.overlay?.usesContinuousInput == true ? nil : index
+                if self.selection != nextSelection {
+                    self.selection = nextSelection
+                    self.updateStatusItem()
+                }
             }
             switch result {
             case .listening:
@@ -139,7 +151,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         } else {
             touchBackend.stop()
-            overlay?.setSelection(nil)
         }
         updateStartupPanel()
     }
@@ -201,6 +212,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard self.startupPanel?.isVisible == true, self.statusItem.button != nil,
                   self.statusItem.menu?.items.first?.action == #selector(self.showStartupPanel),
                   self.statusItem.menu?.items.contains(where: { $0.action == #selector(self.revealApplication) && $0.target === self }) == true,
+                  self.statusItem.menu?.items.contains(where: { $0.action == #selector(self.toggleTimelinePreview(_:)) }) == true,
                   Bundle.main.bundleURL.pathExtension == "app",
                   FileManager.default.fileExists(atPath: Bundle.main.bundleURL.path),
                   self.overlay != nil

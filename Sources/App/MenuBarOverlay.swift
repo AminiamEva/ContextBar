@@ -5,14 +5,23 @@ import Geometry
 
 final class MenuBarOverlay: NSObject {
     private let anchor: NSStatusBarButton
-    private let panel: NSPanel
+    private var panels: [NSPanel] = []
+    private var segments: [StripSegmentView] = []
+    private var timeline: MediaTimeline?
+    private var timelineEnabled = false
+    private var previewTimeline = false
+    private var previewProgress: CGFloat = 0.42
+    private var touchProgress: CGFloat?
+    private var pointerProgress: CGFloat?
+    private var committedProgress: CGFloat = 0
+    private var layoutVersion = 0
+
+    var usesContinuousInput: Bool { timelineEnabled }
     private var refreshTimer: Timer?
     private var sessionActive = true
     private var sleeping = false
-    private var icons: [NSImageView] = []
     private var optionDown = false
     private var selection: Int?
-    private var layoutVisible = false
     var statusDidChange: ((String) -> Void)?
     private(set) var statusMessage = "Checking the menu bar…" {
         didSet {
@@ -32,16 +41,7 @@ final class MenuBarOverlay: NSObject {
 
     init(anchor: NSStatusBarButton) {
         self.anchor = anchor
-        panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
-                        backing: .buffered, defer: true)
         super.init()
-        panel.isOpaque = false
-        panel.backgroundColor = .clear
-        panel.hasShadow = false
-        panel.ignoresMouseEvents = true
-        panel.collectionBehavior = [.canJoinAllSpaces, .ignoresCycle, .fullScreenAuxiliary]
-        panel.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.statusWindow)) - 1)
-        panel.contentView = makeStrip()
 
         let workspace = NSWorkspace.shared.notificationCenter
         workspace.addObserver(self, selector: #selector(environmentChanged(_:)), name: NSWorkspace.didActivateApplicationNotification, object: nil)
@@ -61,8 +61,7 @@ final class MenuBarOverlay: NSObject {
     }
 
     func invalidate() {
-        panel.orderOut(nil)
-        layoutVisible = false
+        hideStrip()
         refreshTimer?.invalidate()
         refreshTimer = nil
         guard sessionActive, !sleeping else {
@@ -76,39 +75,53 @@ final class MenuBarOverlay: NSObject {
     func refreshNow() {
         refreshTimer?.invalidate()
         refreshTimer = nil
-        panel.orderOut(nil)
-        layoutVisible = false
+        hideStrip()
         updateLayout()
+    }
+
+    func setPreviewTimeline(_ enabled: Bool) {
+        previewTimeline = enabled
+        if enabled { previewProgress = 0.42 }
+        refreshNow()
     }
 
     func setOptionDown(_ down: Bool) {
         optionDown = down
         if !down {
             selection = nil
+            touchProgress = nil
+            refreshProgress()
         }
-        refreshTints()
-        if layoutVisible {
-            reportVisibleLayout()
-        } else if AXIsProcessTrusted() {
-            statusDidChange?(statusMessage)
-        }
+        refreshSelection()
     }
 
-    func setSelection(_ selection: Int?) {
-        guard self.selection != selection else { return }
-        self.selection = selection
-        refreshTints()
-    }
-
-    private func refreshTints() {
-        for (index, icon) in icons.enumerated() {
-            icon.contentTintColor = index == selection ? .controlAccentColor
-                : optionDown ? .labelColor : .secondaryLabelColor
+    func setSelection(_ index: Int?, position: Float?) {
+        if timelineEnabled {
+            touchProgress = position.map { CGFloat($0) }
+            refreshProgress()
+        } else if index != selection {
+            selection = index
+            refreshSelection()
         }
     }
 
-    private func reportVisibleLayout() {
-        statusMessage = "The menu bar strip is visible."
+    private func refreshSelection() {
+        segments.forEach { $0.setSelection(selection, optionDown: optionDown) }
+    }
+
+    private func refreshProgress() {
+        guard timelineEnabled else { return }
+        let value = pointerProgress ?? touchProgress ?? committedProgress
+        segments.forEach { $0.setProgress(value) }
+    }
+
+    private func hideStrip() {
+        panels.forEach { $0.orderOut(nil) }
+        timeline = nil
+        timelineEnabled = false
+        touchProgress = nil
+        pointerProgress = nil
+        layoutVersion += 1
     }
 
     @objc private func environmentChanged(_ notification: Notification) {
@@ -193,46 +206,101 @@ final class MenuBarOverlay: NSObject {
                             width: right.minX - left.maxX, height: bar.height)
         }
 
-        guard let frame = MenuBarGeometry.overlayFrame(in: bar, after: menus, before: items,
-                                                       excluding: cutout, preferredWidth: 150,
-                                                       minimumWidth: 110)
-        else {
+        let spans = MenuBarGeometry.availableSpans(in: bar, after: menus, before: items, excluding: cutout)
+        if let layout = MenuBarGeometry.timeline(in: spans) {
+            if previewTimeline {
+                show(layout, progress: previewProgress)
+                statusMessage = "Timeline preview. Drag it or hold Option and slide along the top of the trackpad."
+                return
+            }
+            if let player = MediaTimeline.find(in: frontmost), let progress = player.progress {
+                timeline = player
+                player.didChange = { [weak self, weak player] in
+                    guard let self, let player, self.timeline === player, let progress = player.progress
+                    else { return }
+                    self.committedProgress = progress
+                    self.refreshProgress()
+                }
+                show(layout, progress: progress)
+                statusMessage = "Playback timeline. Drag it to seek."
+                return
+            }
+        }
+
+        guard let layout = MenuBarGeometry.buttons(in: spans, count: Self.controls.count) else {
             statusMessage = "There is not enough room in the menu bar for the strip."
             return
         }
-
-        panel.setFrame(frame, display: false)
-        panel.orderFrontRegardless()
-        layoutVisible = true
-        reportVisibleLayout()
+        show(layout, progress: nil)
+        statusMessage = previewTimeline ? "There is not enough room for a timeline."
+            : "The menu bar strip is visible."
     }
 
-    private func makeStrip() -> NSView {
-        let container = NSView()
-        let strip = NSStackView()
-        strip.translatesAutoresizingMaskIntoConstraints = false
-        strip.orientation = .horizontal
-        strip.distribution = .fillEqually
-        strip.alignment = .centerY
-        strip.spacing = 0
+    private func makePanel() -> NSPanel {
+        let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
+                            backing: .buffered, defer: true)
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = false
+        panel.collectionBehavior = [.canJoinAllSpaces, .ignoresCycle, .fullScreenAuxiliary]
+        panel.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.statusWindow)) - 1)
+        return panel
+    }
 
-        for (symbol, label) in Self.controls {
-            let image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
-            let icon = NSImageView()
-            icon.image = image?.withSymbolConfiguration(.init(pointSize: 13, weight: .regular))
-            icon.contentTintColor = .secondaryLabelColor
-            icon.imageScaling = .scaleNone
-            icon.toolTip = label
-            icons.append(icon)
-            strip.addArrangedSubview(icon)
+    private func show(_ layout: StripLayout, progress: CGFloat?) {
+        timelineEnabled = progress != nil
+        if let progress { committedProgress = progress }
+        let version = layoutVersion
+        segments.removeAll(keepingCapacity: true)
+        for (index, slice) in layout.slices.enumerated() {
+            if index == panels.count { panels.append(makePanel()) }
+            let firstControl: Int
+            let controls: [(String, String)]
+            if progress == nil {
+                let unit = layout.logicalWidth / CGFloat(Self.controls.count)
+                firstControl = Int((slice.logicalStart / unit).rounded())
+                let count = Int((slice.frame.width / unit).rounded())
+                controls = Array(Self.controls[firstControl..<(firstControl + count)])
+            } else {
+                firstControl = 0
+                controls = []
+            }
+            let view = StripSegmentView(slice: slice, logicalWidth: layout.logicalWidth,
+                                        firstControl: firstControl, controls: controls, progress: progress)
+            view.pointerMoved = { [weak self] x, commit in
+                guard let self, self.layoutVersion == version, self.timelineEnabled else { return }
+                self.movePointer(in: layout, x: x, commit: commit)
+            }
+            segments.append(view)
+            let panel = panels[index]
+            panel.ignoresMouseEvents = progress == nil
+            panel.setFrame(slice.frame, display: false)
+            panel.contentView = view
+            panel.orderFrontRegardless()
+        }
+        refreshSelection()
+    }
+
+    private func movePointer(in layout: StripLayout, x: CGFloat, commit: Bool) {
+        if let fraction = layout.fraction(atScreenX: x) {
+            pointerProgress = fraction
+        } else if x < (layout.slices.first?.frame.minX ?? x) {
+            pointerProgress = 0
+        } else if x > (layout.slices.last?.frame.maxX ?? x) {
+            pointerProgress = 1
         }
 
-        container.addSubview(strip)
-        NSLayoutConstraint.activate([
-            strip.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-            strip.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-            strip.centerYAnchor.constraint(equalTo: container.centerYAnchor)
-        ])
-        return container
+        if commit {
+            if let fraction = pointerProgress {
+                if previewTimeline {
+                    previewProgress = fraction
+                    committedProgress = fraction
+                } else if timeline?.seek(to: fraction) == true {
+                    committedProgress = fraction
+                }
+            }
+            pointerProgress = nil
+        }
+        refreshProgress()
     }
 }

@@ -12,6 +12,17 @@ final class TrackpadTrackingTests: XCTestCase {
         XCTAssertNil(tracker.selection)
     }
 
+    func testPreservesContinuousPositionWithinSameControl() {
+        var tracker = TrackpadTracking(topFraction: 0.12, controlCount: 5)
+        tracker.receive(.contact(identifier: 1, x: 0.41, y: 0.92, began: true))
+        XCTAssertEqual(tracker.selection, 2)
+        tracker.receive(.contact(identifier: 1, x: 0.46, y: 0.92, began: false))
+        XCTAssertEqual(tracker.selection, 2)
+        XCTAssertEqual(tracker.position, 0.46)
+        tracker.receive(.lifted)
+        XCTAssertNil(tracker.position)
+    }
+
     func testCannotStartBelowStripOrFromAnExistingTouch() {
         var tracker = TrackpadTracking(topFraction: 0.12, controlCount: 5)
         tracker.receive(.contact(identifier: 1, x: 0.5, y: 0.87, began: true))

@@ -18,8 +18,8 @@ public final class MultitouchBackend {
 
     deinit { stop() }
 
-    public func start(topFraction: Float, controlCount: Int,
-                      onSelection: @escaping (Int?) -> Void) -> StartResult {
+    public func start(topFraction: Float, controlCount: Int, continuous: Bool,
+                      onPosition: @escaping (Int?, Float?) -> Void) -> StartResult {
         stop()
         guard let framework else { return .frameworkUnavailable }
         guard let list = framework.createList()?.takeRetainedValue(),
@@ -31,7 +31,7 @@ public final class MultitouchBackend {
         deviceList = list
         activeDevice = device
         let token = frameReceiver.begin(topFraction: topFraction, controlCount: controlCount,
-                                        onSelection: onSelection)
+                                        continuous: continuous, onPosition: onPosition)
         framework.register(device, contactCallback, UnsafeMutableRawPointer(bitPattern: token))
         guard framework.start(device, 0) == 0 else {
             stop()
@@ -110,34 +110,40 @@ private final class FrameReceiver {
     private var token: UInt = 0
     private var tracking = TrackpadTracking(topFraction: 0.12, controlCount: 0)
     private var layout: ContactLayout?
-    private var onSelection: ((Int?) -> Void)?
+    private var onPosition: ((Int?, Float?) -> Void)?
+    private var continuous = false
     private var deliveryPending = false
 
-    func begin(topFraction: Float, controlCount: Int, onSelection: @escaping (Int?) -> Void) -> UInt {
+    func begin(topFraction: Float, controlCount: Int, continuous: Bool,
+               onPosition: @escaping (Int?, Float?) -> Void) -> UInt {
         lock.lock()
         defer { lock.unlock() }
         token += 1
         tracking = TrackpadTracking(topFraction: topFraction, controlCount: controlCount)
         layout = nil
         deliveryPending = false
-        self.onSelection = onSelection
+        self.continuous = continuous
+        self.onPosition = onPosition
         return token
     }
 
     func end() {
         lock.lock()
-        onSelection = nil
+        onPosition = nil
         lock.unlock()
     }
 
     func receive(_ data: UnsafeRawPointer?, count: Int, token: UInt) {
         lock.lock()
         defer { lock.unlock() }
-        guard token == self.token, onSelection != nil else { return }
+        guard token == self.token, onPosition != nil else { return }
 
         let previousSelection = tracking.selection
+        let previousPosition = tracking.position
         tracking.receive(decode(data, count: count))
-        guard previousSelection != tracking.selection, !deliveryPending else { return }
+        guard !deliveryPending,
+              previousSelection != tracking.selection || (continuous && previousPosition != tracking.position)
+        else { return }
 
         deliveryPending = true
         DispatchQueue.main.async { [self] in deliver(token: token) }
@@ -151,9 +157,10 @@ private final class FrameReceiver {
         }
         deliveryPending = false
         let selection = tracking.selection
-        let action = onSelection
+        let position = tracking.position
+        let action = onPosition
         lock.unlock()
-        action?(selection)
+        action?(selection, position)
     }
 
     private func decode(_ data: UnsafeRawPointer?, count: Int) -> ContactFrame {

@@ -4,45 +4,64 @@ import XCTest
 
 final class MenuBarGeometryTests: XCTestCase {
     private let bar = CGRect(x: -800, y: 700, width: 800, height: 24)
+    private let notch = CGRect(x: -420, y: 700, width: 48, height: 24)
     private let menus = [CGRect(x: -780, y: 700, width: 220, height: 24)]
-    private let statusItems = [
-        CGRect(x: -90, y: 700, width: 30, height: 24),
-        CGRect(x: -240, y: 700, width: 30, height: 24)
-    ]
+    private let status = [CGRect(x: -240, y: 700, width: 30, height: 24),
+                          CGRect(x: -90, y: 700, width: 30, height: 24)]
 
-    func testUsesGlobalCoordinatesAndWidthLimit() {
-        XCTAssertEqual(frame(), CGRect(x: -554, y: 700, width: 150, height: 24))
+    func testUsesGlobalCoordinatesWithoutNotch() throws {
+        let layout = try XCTUnwrap(MenuBarGeometry.buttons(in: spans(), count: 5))
+        XCTAssertEqual(layout.slices.map(\.frame), [CGRect(x: -554, y: 700, width: 150, height: 24)])
     }
 
-    func testCompressesBeforeNotch() {
-        let cutout = CGRect(x: -421, y: 700, width: 42, height: 24)
-        XCTAssertEqual(frame(cutout: cutout), CGRect(x: -554, y: 700, width: 127, height: 24))
+    func testKeepsWholeButtonsOnEachSide() throws {
+        let layout = try XCTUnwrap(MenuBarGeometry.buttons(in: spans(notch: notch), count: 5))
+        XCTAssertEqual(layout.slices.count, 2)
+        XCTAssertEqual(layout.slices[0].frame.width, 120)
+        XCTAssertEqual(layout.slices[1].frame.width, 30)
+        XCTAssertEqual(layout.slices[1].logicalStart, 120)
+        XCTAssertLessThan(layout.slices[0].frame.maxX, notch.minX)
+        XCTAssertGreaterThan(layout.slices[1].frame.minX, notch.maxX)
     }
 
-    func testHidesWhenMenusApproachStatusItems() {
-        XCTAssertNil(frame(statusItems: [CGRect(x: -450, y: 700, width: 30, height: 24)]))
+    func testTimelineJoinsAtSameLogicalPositionAndSkipsNotch() throws {
+        let layout = try XCTUnwrap(MenuBarGeometry.timeline(in: spans(notch: notch)))
+        let left = layout.slices[0].frame
+        let right = layout.slices[1].frame
+        let endOfLeft = try XCTUnwrap(layout.fraction(atScreenX: left.maxX))
+        let startOfRight = try XCTUnwrap(layout.fraction(atScreenX: right.minX))
+        XCTAssertEqual(endOfLeft, startOfRight, accuracy: 0.000001)
+        XCTAssertEqual(layout.fraction(atScreenX: left.minX), 0)
+        XCTAssertEqual(layout.fraction(atScreenX: right.maxX), 1)
+        XCTAssertNil(layout.fraction(atScreenX: notch.midX))
+        XCTAssertEqual(left.maxX, notch.minX - 6)
+        XCTAssertEqual(right.minX, notch.maxX + 6)
     }
 
-    func testHidesWithUnknownOrOffScreenStatusItems() {
-        XCTAssertNil(frame(statusItems: []))
-        XCTAssertNil(frame(statusItems: [CGRect(x: -240, y: 400, width: 30, height: 24)]))
+    func testStatusOnLeftSideDoesNotConsumeRightSide() {
+        let leftStatus = CGRect(x: -466, y: 700, width: 20, height: 24)
+        let result = spans(notch: notch, status: status + [leftStatus])
+        XCTAssertEqual(result.count, 2)
+        XCTAssertEqual(result[0].maxX, leftStatus.minX - 6)
+        XCTAssertEqual(result[1].minX, notch.maxX + 6)
     }
 
-    func testHidesWhenMenusExtendPastNotchBoundary() {
-        XCTAssertNil(frame(cutout: CGRect(x: -590, y: 700, width: 50, height: 24)))
+    func testTimelineUsesSingleSideWhenOtherSideIsCrowded() throws {
+        let narrowRight = CGRect(x: -348, y: 700, width: 20, height: 24)
+        let layout = try XCTUnwrap(MenuBarGeometry.timeline(in: spans(notch: notch, status: [narrowRight])))
+        XCTAssertEqual(layout.slices.count, 1)
+        XCTAssertLessThan(layout.slices[0].frame.maxX, notch.minX)
     }
 
-    private func frame(
-        statusItems: [CGRect]? = nil,
-        cutout: CGRect? = nil
-    ) -> CGRect? {
-        MenuBarGeometry.overlayFrame(
-            in: bar,
-            after: menus,
-            before: statusItems ?? self.statusItems,
-            excluding: cutout,
-            preferredWidth: 150,
-            minimumWidth: 110
-        )
+    func testHidesControlsWhenBoundsUnknownOrSpaceInsufficient() {
+        XCTAssertTrue(spans(status: []).isEmpty)
+        XCTAssertTrue(spans(status: [CGRect(x: -240, y: 400, width: 30, height: 24)]).isEmpty)
+        let crowded = spans(status: [CGRect(x: -460, y: 700, width: 30, height: 24)])
+        XCTAssertNil(MenuBarGeometry.buttons(in: crowded, count: 5))
+        XCTAssertNil(MenuBarGeometry.timeline(in: [CGRect(x: 0, y: 0, width: 71, height: 24)]))
+    }
+
+    private func spans(notch: CGRect? = nil, status items: [CGRect]? = nil) -> [CGRect] {
+        MenuBarGeometry.availableSpans(in: bar, after: menus, before: items ?? status, excluding: notch)
     }
 }

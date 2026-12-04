@@ -1,29 +1,91 @@
 import CoreGraphics
 
+public struct StripSlice: Equatable {
+    public let frame: CGRect
+    public let logicalStart: CGFloat
+}
+
+public struct StripLayout: Equatable {
+    public let slices: [StripSlice]
+
+    public var logicalWidth: CGFloat {
+        slices.last.map { $0.logicalStart + $0.frame.width } ?? 0
+    }
+
+    public func fraction(atScreenX screenX: CGFloat) -> CGFloat? {
+        guard let slice = slices.first(where: { screenX >= $0.frame.minX && screenX <= $0.frame.maxX })
+        else { return nil }
+        return (slice.logicalStart + screenX - slice.frame.minX) / logicalWidth
+    }
+}
+
 public enum MenuBarGeometry {
-    public static func overlayFrame(
+    public static func availableSpans(
         in menuBar: CGRect,
         after applicationMenus: [CGRect],
         before statusItems: [CGRect],
         excluding cutout: CGRect?,
-        preferredWidth: CGFloat,
-        minimumWidth: CGFloat,
         padding: CGFloat = 6
-    ) -> CGRect? {
-        guard !menuBar.isEmpty, minimumWidth > 0, preferredWidth >= minimumWidth,
-              let menuEnd = applicationMenus.filter({ $0.intersects(menuBar) }).map(\.maxX).max(),
-              let statusStart = statusItems.filter({ $0.intersects(menuBar) }).map(\.minX).min()
-        else { return nil }
+    ) -> [CGRect] {
+        let menus = applicationMenus.filter { $0.intersects(menuBar) }
+        let status = statusItems.filter { $0.intersects(menuBar) }
+        guard !menuBar.isEmpty, !menus.isEmpty, !status.isEmpty else { return [] }
 
-        let start = max(menuBar.minX, menuEnd) + padding
-        var end = min(menuBar.maxX, statusStart) - padding
+        let sides: [(CGFloat, CGFloat)]
         if let cutout, cutout.intersects(menuBar) {
-            guard start < cutout.minX else { return nil }
-            end = min(end, cutout.minX - padding)
+            sides = [(menuBar.minX, cutout.minX), (cutout.maxX, menuBar.maxX)]
+        } else {
+            sides = [(menuBar.minX, menuBar.maxX)]
+        }
+        return sides.compactMap { left, right in
+            let region = CGRect(x: left, y: menuBar.minY, width: right - left, height: menuBar.height)
+            let start = max(left, menus.filter { $0.intersects(region) }.map(\.maxX).max() ?? left) + padding
+            let end = min(right, status.filter { $0.intersects(region) }.map(\.minX).min() ?? right) - padding
+            guard end > start else { return nil }
+            return CGRect(x: start, y: region.minY, width: end - start, height: region.height)
+        }
+    }
+
+    public static func buttons(in spans: [CGRect], count: Int) -> StripLayout? {
+        guard count > 0 else { return nil }
+        guard let width = stride(from: 30, through: 22, by: -1).first(where: { width in
+            spans.reduce(0) { total, span in total + Int(span.width) / width } >= count
+        }) else { return nil }
+
+        var remaining = count
+        var offset: CGFloat = 0
+        let slices = spans.compactMap { span -> StripSlice? in
+            let slots = min(remaining, Int(span.width) / width)
+            guard slots > 0 else { return nil }
+            remaining -= slots
+            let frame = CGRect(x: span.minX, y: span.minY, width: CGFloat(slots * width), height: span.height)
+            let slice = StripSlice(frame: frame, logicalStart: offset)
+            offset += frame.width
+            return slice
+        }
+        return StripLayout(slices: slices)
+    }
+
+    public static func timeline(in spans: [CGRect]) -> StripLayout? {
+        let minimumTotal: CGFloat = 72
+        let preferredTotal: CGFloat = 252
+        let minimumSlice: CGFloat = 26
+        if spans.count == 2 {
+            let left = spans[0]
+            let right = spans[1]
+            let total = min(preferredTotal, left.width + right.width)
+            if left.width >= minimumSlice, right.width >= minimumSlice, total >= minimumTotal {
+                let leftWidth = min(left.width, max(total / 2, total - right.width))
+                let rightWidth = total - leftWidth
+                let first = CGRect(x: left.maxX - leftWidth, y: left.minY, width: leftWidth, height: left.height)
+                let second = CGRect(x: right.minX, y: right.minY, width: rightWidth, height: right.height)
+                return StripLayout(slices: [StripSlice(frame: first, logicalStart: 0),
+                                           StripSlice(frame: second, logicalStart: leftWidth)])
+            }
         }
 
-        let width = min(preferredWidth, end - start)
-        guard width >= minimumWidth else { return nil }
-        return CGRect(x: start, y: menuBar.minY, width: width, height: menuBar.height)
+        guard let span = spans.first(where: { $0.width >= minimumTotal }) else { return nil }
+        let frame = CGRect(x: span.minX, y: span.minY, width: min(span.width, preferredTotal), height: span.height)
+        return StripLayout(slices: [StripSlice(frame: frame, logicalStart: 0)])
     }
 }
