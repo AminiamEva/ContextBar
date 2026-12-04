@@ -14,6 +14,7 @@ struct TrackpadTracking {
     private let minimumY: Float
     private let controlCount: Int
     private var session = Session.armed
+    private var observedLift = false
     private(set) var selection: Int?
     private(set) var position: Float?
 
@@ -25,6 +26,7 @@ struct TrackpadTracking {
     mutating func receive(_ frame: ContactFrame) {
         switch frame {
         case .lifted:
+            observedLift = true
             session = .armed
             selection = nil
             position = nil
@@ -37,7 +39,7 @@ struct TrackpadTracking {
             }
             switch session {
             case .armed:
-                guard began, y >= minimumY else {
+                guard began || observedLift, y >= minimumY else {
                     cancel()
                     return
                 }
@@ -57,6 +59,7 @@ struct TrackpadTracking {
 
     private mutating func cancel() {
         session = .cancelled
+        observedLift = false
         selection = nil
         position = nil
     }

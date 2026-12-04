@@ -155,7 +155,9 @@ final class MenuBarOverlay: NSObject {
     }
 
     @objc private func environmentChanged(_ notification: Notification) {
-        if notification.name == NSWindow.didMoveNotification, compactItem?.isVisible == true { return }
+        if compactItem?.isVisible == true,
+           notification.name == NSWindow.didMoveNotification
+             || notification.name == NSWindow.didChangeOcclusionStateNotification { return }
         invalidate()
     }
 

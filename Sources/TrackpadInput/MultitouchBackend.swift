@@ -16,6 +16,10 @@ public final class MultitouchBackend {
 
     public init() {}
 
+    public var hasRecentContact: Bool {
+        activeDevice != nil && frameReceiver.hasRecentContact
+    }
+
     deinit { stop() }
 
     public func start(topFraction: Float, controlCount: Int, continuous: Bool,
@@ -113,6 +117,14 @@ private final class FrameReceiver {
     private var onPosition: ((Int?, Float?) -> Void)?
     private var continuous = false
     private var deliveryPending = false
+    private var lastContactFrame: TimeInterval?
+
+    var hasRecentContact: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let lastContactFrame, onPosition != nil else { return false }
+        return ProcessInfo.processInfo.systemUptime - lastContactFrame < 0.45
+    }
 
     func begin(topFraction: Float, controlCount: Int, continuous: Bool,
                onPosition: @escaping (Int?, Float?) -> Void) -> UInt {
@@ -122,6 +134,7 @@ private final class FrameReceiver {
         tracking = TrackpadTracking(topFraction: topFraction, controlCount: controlCount)
         layout = nil
         deliveryPending = false
+        lastContactFrame = nil
         self.continuous = continuous
         self.onPosition = onPosition
         return token
@@ -130,6 +143,7 @@ private final class FrameReceiver {
     func end() {
         lock.lock()
         onPosition = nil
+        lastContactFrame = nil
         lock.unlock()
     }
 
@@ -141,6 +155,7 @@ private final class FrameReceiver {
         let previousSelection = tracking.selection
         let previousPosition = tracking.position
         tracking.receive(decode(data, count: count))
+        lastContactFrame = tracking.position == nil ? nil : ProcessInfo.processInfo.systemUptime
         guard !deliveryPending,
               previousSelection != tracking.selection || (continuous && previousPosition != tracking.position)
         else { return }

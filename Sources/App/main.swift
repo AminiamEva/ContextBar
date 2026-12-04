@@ -12,6 +12,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     private let touchBackend = MultitouchBackend()
     private let confirmShortcut = ConfirmShortcut()
     private var touchConfirmation = TouchConfirmation()
+    private var touchTimeout: Timer?
     private var startupPanel: StartupPanel?
     private var dynamicMenuItems: [NSMenuItem] = []
     private var menuActions: [BarAction] = []
@@ -294,11 +295,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
                 if self.touchConfirmation.isReady {
                     if self.confirmShortcut.arm() {
                         self.trackpadStatus = "Press Return while holding Option to confirm."
+                        self.watchForLostTouch()
                     } else {
                         self.trackpadStatus = "Option–Return is unavailable. Click the menu bar control to confirm."
                     }
                 } else {
-                    self.confirmShortcut.disarm()
+                    self.clearConfirmation()
                 }
                 self.updateStartupPanel()
             }
@@ -319,15 +321,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         updateStartupPanel()
     }
 
-    private func cancelTrackpadSelection() {
+    private func clearConfirmation() {
         confirmShortcut.disarm()
+        touchTimeout?.invalidate()
+        touchTimeout = nil
+    }
+
+    private func cancelTrackpadSelection() {
+        clearConfirmation()
         touchConfirmation.updateContact(present: false)
         touchBackend.stop()
     }
 
+    private func watchForLostTouch() {
+        guard touchTimeout == nil else { return }
+        let timer = Timer(timeInterval: 0.45, target: self,
+                          selector: #selector(checkTouch(_:)), userInfo: nil, repeats: true)
+        RunLoop.main.add(timer, forMode: .common)
+        touchTimeout = timer
+    }
+
+    @objc private func checkTouch(_ timer: Timer) {
+        guard !touchBackend.hasRecentContact else { return }
+        clearConfirmation()
+        touchConfirmation.updateContact(present: false)
+        overlay?.setSelection(nil, position: nil)
+    }
+
     private func confirmTrackpadSelection() {
-        guard modifierMonitor.optionDown, touchConfirmation.confirm() else { return }
-        confirmShortcut.disarm()
+        guard modifierMonitor.optionDown else { return }
+        guard touchBackend.hasRecentContact else {
+            if let touchTimeout { checkTouch(touchTimeout) }
+            return
+        }
+        guard touchConfirmation.confirm() else { return }
+        clearConfirmation()
         overlay?.confirmTouchSelection()
         NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
         trackpadStatus = "Lift your finger to make another selection."
