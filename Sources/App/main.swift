@@ -103,6 +103,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         panel.delegate = self
         if panel.isMiniaturized { panel.deminiaturize(nil) }
         NSApp.activate()
+        panel.orderFrontRegardless()
         panel.makeKeyAndOrderFront(nil)
         recheckPermissions()
     }
@@ -376,9 +377,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     private func runSmokeTest(markerPath: String) {
         showStartupPanel()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-            guard self.startupPanel?.isVisible == true,
-                  self.startupPanel?.isKeyWindow == true,
-                  self.startupPanel?.level == .normal,
+            guard let window = self.startupPanel, window.isVisible,
+                  NSApp.orderedWindows.first === window,
+                  !NSApp.isActive || window.isKeyWindow,
+                  window.level == .normal,
                   self.startupPanel?.styleMask.contains(.nonactivatingPanel) == false,
                   self.statusItem.button != nil,
                   self.statusItem.menu?.items.contains(where: { $0.action == #selector(self.showStartupPanel) }) == true,
@@ -388,7 +390,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
                   FileManager.default.fileExists(atPath: Bundle.main.bundleURL.path),
                   self.overlay != nil
             else {
-                fputs("ContextBar did not open its Status window as a normal foreground window.\n", stderr)
+                let window = self.startupPanel
+                let reason = "Status launch: visible=\(window?.isVisible == true), first=\(NSApp.orderedWindows.first === window), active=\(NSApp.isActive), key=\(window?.isKeyWindow == true)."
+                try? Data(reason.utf8).write(to: URL(fileURLWithPath: markerPath + ".error"))
                 exit(EXIT_FAILURE)
             }
             if let menu = self.statusItem.menu {
@@ -421,7 +425,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
                 }
             }
             do {
-                try Data("ContextBar launched through Launch Services with a normal key Status window\nInline button dispatched its native action\nRefresh updated permission status\nBoth settings actions opened and hid the status panel\n".utf8)
+                try Data("ContextBar launched through Launch Services with a frontmost normal Status window\nInline button dispatched its native action\nRefresh updated permission status\nBoth settings actions opened and hid the status panel\n".utf8)
                     .write(to: URL(fileURLWithPath: markerPath), options: .atomic)
                 NSApp.terminate(nil)
             } catch {

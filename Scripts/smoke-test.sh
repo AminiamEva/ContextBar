@@ -28,6 +28,10 @@ for ((attempt = 0; attempt < 30; attempt++)); do
             cat "$marker"
             exit 0
         fi
+        if [[ -f "$marker.error" ]]; then
+            cat "$marker.error" >&2
+            echo >&2
+        fi
         echo "Launch Services returned before ContextBar confirmed startup." >&2
         exit 1
     fi
