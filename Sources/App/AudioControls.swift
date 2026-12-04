@@ -21,8 +21,9 @@ enum AudioControls {
         return !volumeAddresses(for: output).isEmpty
     }
 
-    static var volume: Float32? {
-        guard let output else { return nil }
+    static var volume: Float32? { output.flatMap { volume(of: $0) } }
+
+    private static func volume(of output: AudioDeviceID) -> Float32? {
         let levels = volumeAddresses(for: output).compactMap { address -> Float32? in
             var property = address
             var value: Float32 = 0
@@ -32,19 +33,31 @@ enum AudioControls {
         return levels.reduce(0, +) / Float32(levels.count)
     }
 
-    static var isMuted: Bool? {
-        guard let output else { return nil }
+    static var isMuted: Bool? { output.flatMap { muteState(of: $0) } }
+
+    private static func muteState(of output: AudioDeviceID) -> Bool? {
         let addresses = muteAddresses(for: output)
         guard !addresses.isEmpty else { return nil }
-        return addresses.allSatisfy { property in
+        var muted = true
+        for var property in addresses {
             var value: UInt32 = 0
-            var property = property
-            return read(output, &property, &value) && value != 0
+            guard read(output, &property, &value) else { return nil }
+            muted = muted && value != 0
         }
+        return muted
     }
 
     static func adjust(by change: Float32) -> Bool {
         guard let output else { return false }
+        return adjust(output, by: change)
+    }
+
+    static func setVolume(_ level: Float32) -> Bool {
+        guard let output, let initial = volume(of: output) else { return false }
+        return adjust(output, by: level - initial)
+    }
+
+    private static func adjust(_ output: AudioDeviceID, by change: Float32) -> Bool {
         var changed = false
         for var property in volumeAddresses(for: output) {
             var value: Float32 = 0
@@ -56,7 +69,7 @@ enum AudioControls {
     }
 
     static func toggleMute() -> Bool {
-        guard let output, let muted = isMuted else { return false }
+        guard let output, let muted = muteState(of: output) else { return false }
         var value: UInt32 = muted ? 0 : 1
         var changed = false
         for var property in muteAddresses(for: output) {

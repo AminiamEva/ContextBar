@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import CoreGraphics
+import Geometry
 import TrackpadInput
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
@@ -221,9 +222,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func changeVolume(_ sender: NSSlider) {
-        if let current = AudioControls.volume {
-            _ = AudioControls.adjust(by: sender.floatValue - current)
-        }
+        _ = AudioControls.setVolume(sender.floatValue)
     }
 
     @objc private func switchApplication(_ sender: NSMenuItem) {
@@ -322,6 +321,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         updateStartupPanel()
     }
 
+    private func verifyInlineButtonDispatch() -> Bool {
+        guard let layout = MenuBarGeometry.buttons(in: [CGRect(x: 0, y: 0, width: 90, height: 30)], count: 2),
+              let slice = layout.slices.first else { return false }
+        let actions = [
+            BarAction(id: "first", symbol: "1.circle", title: "First") { true },
+            BarAction(id: "second", symbol: "2.circle", title: "Second") { true }
+        ]
+        let segment = StripSegmentView(slice: slice, logicalWidth: layout.logicalWidth,
+                                       firstControl: 0, controls: actions, progress: nil)
+        var invoked: [String] = []
+        segment.actionInvoked = { action in invoked.append(action.id) }
+        let buttons = segment.subviews.compactMap { $0 as? NSButton }
+        guard buttons.count == 2 else { return false }
+        buttons[1].performClick(nil)
+        return invoked == ["second"]
+    }
+
     private func runSmokeTest(markerPath: String) {
         showStartupPanel()
         DispatchQueue.main.async {
@@ -342,6 +358,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     exit(EXIT_FAILURE)
                 }
             }
+            guard self.verifyInlineButtonDispatch() else {
+                fputs("The inline button did not dispatch its selected action.\n", stderr)
+                exit(EXIT_FAILURE)
+            }
             let previousCheck = self.lastPermissionCheck
             self.refresh()
             guard self.lastPermissionCheck != previousCheck,
@@ -359,7 +379,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 }
             }
             do {
-                try Data("ContextBar launched through Launch Services\nRefresh updated permission status\nBoth settings actions opened and hid the status panel\n".utf8)
+                try Data("ContextBar launched through Launch Services\nInline button dispatched its native action\nRefresh updated permission status\nBoth settings actions opened and hid the status panel\n".utf8)
                     .write(to: URL(fileURLWithPath: markerPath), options: .atomic)
                 NSApp.terminate(nil)
             } catch {
