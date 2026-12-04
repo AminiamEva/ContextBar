@@ -10,6 +10,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var startupPanel: StartupPanel?
     private var selection: Int?
     private var trackpadStatus = ""
+    private var settingsHint = ""
     private let topPercentageKey = "topTrackpadPercentage"
     private let firstLaunchKey = "hasShownStartupPanel"
 
@@ -87,6 +88,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if modifierMonitor.optionDown, !trackpadStatus.isEmpty {
             lines.append(trackpadStatus)
         }
+        if !settingsHint.isEmpty {
+            lines.append(settingsHint)
+        }
         startupPanel.showStatus(lines.joined(separator: "\n\n"),
                                 needsAccessibility: overlay != nil && !AXIsProcessTrusted(),
                                 canRequestInputMonitoring: overlay != nil && modifierMonitor.canRequestInputMonitoring)
@@ -148,14 +152,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let prompt = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
             _ = AXIsProcessTrustedWithOptions(prompt)
         }
-        overlay?.invalidate()
+        openPrivacySettings(.accessibility)
     }
 
     @objc private func requestInputMonitoring() {
         modifierMonitor.requestInputMonitoring()
+        openPrivacySettings(.inputMonitoring)
+    }
+
+    private func openPrivacySettings(_ settings: PrivacySettings) {
+        let opened = settings.open()
+        settingsHint = opened ? "Find ContextBar under " + settings.manualPath
+            : "Open this page manually: " + settings.manualPath
+        updateStartupPanel()
     }
 
     @objc private func refresh() {
+        settingsHint = ""
         modifierMonitor.refreshPermission()
         overlay?.invalidate()
     }
@@ -167,8 +180,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                   self.statusItem.menu?.items.first?.action == #selector(self.showStartupPanel),
                   self.overlay != nil
             else { exit(EXIT_FAILURE) }
+            guard PrivacySettings.accessibility.openPane(), PrivacySettings.inputMonitoring.openPane() else {
+                fputs("macOS rejected a permission settings URL.\n", stderr)
+                exit(EXIT_FAILURE)
+            }
             do {
-                try Data("ContextBar launched through Launch Services\n".utf8)
+                try Data("ContextBar launched through Launch Services\nmacOS accepted both permission settings URLs\n".utf8)
                     .write(to: URL(fileURLWithPath: markerPath), options: .atomic)
                 NSApp.terminate(nil)
             } catch {

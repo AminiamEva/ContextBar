@@ -130,7 +130,7 @@ final class MenuBarOverlay: NSObject {
         refreshTimer = nil
         guard sessionActive, !sleeping else { return }
         guard AXIsProcessTrusted() else {
-            statusMessage = "Allow Accessibility so ContextBar can find space in the menu bar, then click Refresh."
+            statusMessage = "Open Accessibility Settings and enable ContextBar so it can find space in the menu bar."
             return
         }
         guard let frontmost = NSWorkspace.shared.frontmostApplication,

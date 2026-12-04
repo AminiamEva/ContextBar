@@ -1,0 +1,44 @@
+import AppKit
+
+enum PrivacySettings {
+    case accessibility
+    case inputMonitoring
+
+    private var anchor: String {
+        switch self {
+        case .accessibility: return "Privacy_Accessibility"
+        case .inputMonitoring: return "Privacy_ListenEvent"
+        }
+    }
+
+    var manualPath: String {
+        switch self {
+        case .accessibility:
+            return "System Settings → Privacy & Security → Accessibility (Device Control and Data Access on some macOS versions)."
+        case .inputMonitoring:
+            return "System Settings → Privacy & Security → Input Monitoring."
+        }
+    }
+
+    @discardableResult
+    func openPane() -> Bool {
+        let panes = [
+            "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?\(anchor)",
+            "x-apple.systempreferences:com.apple.preference.security?\(anchor)"
+        ]
+        return panes.compactMap(URL.init(string:)).contains { NSWorkspace.shared.open($0) }
+    }
+
+    func open() -> Bool {
+        if openPane() { return true }
+
+        if let privacyURL = URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension"),
+           NSWorkspace.shared.open(privacyURL) {
+            return true
+        }
+
+        guard let settings = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.systempreferences")
+        else { return false }
+        return NSWorkspace.shared.open(settings)
+    }
+}

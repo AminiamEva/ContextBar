@@ -2,8 +2,8 @@ import AppKit
 
 final class StartupPanel: NSPanel {
     private let status = NSTextField(wrappingLabelWithString: "")
-    private let accessibilityButton = NSButton(title: "Allow Accessibility…", target: nil, action: nil)
-    private let inputMonitoringButton = NSButton(title: "Allow Input Monitoring…", target: nil, action: nil)
+    private let accessibilityButton = NSButton(title: "Open Accessibility Settings…", target: nil, action: nil)
+    private let inputMonitoringButton = NSButton(title: "Open Input Monitoring…", target: nil, action: nil)
 
     init(target: AnyObject, accessibilityAction: Selector, inputMonitoringAction: Selector, refreshAction: Selector) {
         super.init(contentRect: NSRect(x: 0, y: 0, width: 500, height: 220),
@@ -12,7 +12,6 @@ final class StartupPanel: NSPanel {
 
         title = "ContextBar"
         isReleasedWhenClosed = false
-        isFloatingPanel = true
         hidesOnDeactivate = false
 
         let heading = NSTextField(labelWithString: "ContextBar Status")

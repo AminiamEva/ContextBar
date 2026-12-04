@@ -26,7 +26,7 @@ final class ModifierMonitor: NSObject {
             return optionDown ? "Option is held." : "Option listener is receiving input."
         }
         if canRequestInputMonitoring {
-            return "Option events may require Input Monitoring. Allow it if the menu bar icon does not respond."
+            return "Open Input Monitoring if the menu bar icon does not respond to Option."
         }
         if tap != nil {
             return "Option listener is ready. Press either Option key to test it."
