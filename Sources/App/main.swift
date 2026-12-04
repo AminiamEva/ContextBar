@@ -329,6 +329,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         guard modifierMonitor.optionDown, touchConfirmation.confirm() else { return }
         confirmShortcut.disarm()
         overlay?.confirmTouchSelection()
+        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
         trackpadStatus = "Lift your finger to make another selection."
         updateStartupPanel()
     }
@@ -433,6 +434,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
                     exit(EXIT_FAILURE)
                 }
             }
+            self.overlay?.refreshNow()
+            guard AXIsProcessTrusted() || self.overlay?.hasCompactControls == true,
+                  self.confirmShortcut.arm()
+            else {
+                try? Data("Could not create native compact controls or register Option–Return.".utf8)
+                    .write(to: URL(fileURLWithPath: markerPath + ".error"))
+                exit(EXIT_FAILURE)
+            }
+            self.confirmShortcut.disarm()
             guard self.verifyInlineButtonDispatch() else {
                 fputs("The inline button did not dispatch its selected action.\n", stderr)
                 exit(EXIT_FAILURE)
@@ -454,7 +464,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
                 }
             }
             do {
-                try Data("ContextBar launched through Launch Services with a frontmost normal Status window\nInline button dispatched its native action\nRefresh updated permission status\nBoth settings actions opened and hid the status panel\n".utf8)
+                try Data("ContextBar launched through Launch Services with a frontmost normal Status window\nInline button dispatched its native action\nCompact status item and Option–Return registration verified\nRefresh updated permission status\nBoth settings actions opened and hid the status panel\n".utf8)
                     .write(to: URL(fileURLWithPath: markerPath), options: .atomic)
                 NSApp.terminate(nil)
             } catch {

@@ -36,7 +36,15 @@ final class MenuBarOverlay: NSObject {
 
     private var displayedActions: [BarAction] = []
 
-    var trackpadControlCount: Int { timelineEnabled ? 1 : displayedActions.count }
+    var trackpadControlCount: Int {
+        if compactItem?.isVisible == true,
+           compactView?.window?.occlusionState.contains(.visible) != true {
+            return 0
+        }
+        return timelineEnabled ? 1 : displayedActions.count
+    }
+
+    var hasCompactControls: Bool { compactItem?.isVisible == true && compactView != nil }
     var layoutDidInvalidate: (() -> Void)?
     var actionInvoked: ((BarAction) -> Void)?
     var pinnedActions: (() -> [BarAction])?
@@ -147,6 +155,7 @@ final class MenuBarOverlay: NSObject {
     }
 
     @objc private func environmentChanged(_ notification: Notification) {
+        if notification.name == NSWindow.didMoveNotification, compactItem?.isVisible == true { return }
         invalidate()
     }
 
@@ -311,10 +320,9 @@ final class MenuBarOverlay: NSObject {
         guard let layout = MenuBarGeometry.buttons(in: [rect], count: actions.count) else { return }
         displayedActions = actions
         showCompact(layout, progress: nil)
-        statusMessage = "Compact controls are next to the ContextBar icon. Enable Accessibility for contextual controls and split layout."
-        if AXIsProcessTrusted() {
-            statusMessage = "Controls are in the compact menu bar strip because the inline area could not be verified."
-        }
+        statusMessage = AXIsProcessTrusted()
+            ? "Controls are in the compact menu bar strip because the inline area could not be verified."
+            : "Compact controls are next to the ContextBar icon. Enable Accessibility for contextual controls and split layout."
     }
 
     private func showCompact(_ layout: StripLayout, progress: CGFloat?) {

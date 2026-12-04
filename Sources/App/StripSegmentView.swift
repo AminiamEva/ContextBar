@@ -9,6 +9,7 @@ final class StripSegmentView: NSView {
     private let buttons: [NSButton]
     private let actions: [BarAction]
     private var currentProgress: CGFloat?
+    private var activeControl: Int?
     private var pointerTracking = false
     var actionInvoked: ((BarAction) -> Void)?
     var pointerMoved: ((CGFloat, Bool) -> Void)?
@@ -44,6 +45,11 @@ final class StripSegmentView: NSView {
     required init?(coder: NSCoder) { nil }
 
     func setSelection(_ index: Int?, optionDown: Bool) {
+        let active = index.map { $0 - firstControl }
+        if activeControl != active {
+            activeControl = active
+            if !buttons.isEmpty { needsDisplay = true }
+        }
         for (offset, icon) in buttons.enumerated() {
             icon.contentTintColor = index == firstControl + offset ? .controlAccentColor
                 : optionDown ? .labelColor : .secondaryLabelColor
@@ -71,8 +77,10 @@ final class StripSegmentView: NSView {
             drawTimeline(currentProgress)
         } else {
             let width = bounds.width / CGFloat(max(1, buttons.count))
-            NSColor.labelColor.withAlphaComponent(0.055).setFill()
             for index in buttons.indices {
+                let tint = activeControl == index ? NSColor.controlAccentColor.withAlphaComponent(0.18)
+                    : NSColor.labelColor.withAlphaComponent(0.055)
+                tint.setFill()
                 let cell = CGRect(x: CGFloat(index) * width, y: 0, width: width, height: bounds.height)
                 NSBezierPath(roundedRect: cell.insetBy(dx: 1.5, dy: 3), xRadius: 5, yRadius: 5).fill()
             }
