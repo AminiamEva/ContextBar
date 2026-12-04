@@ -4,7 +4,7 @@ import CoreGraphics
 import Geometry
 import TrackpadInput
 
-final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate {
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private var overlay: MenuBarOverlay?
     private let pinned = PinnedApplications()
@@ -17,6 +17,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var trackpadStatus = ""
     private var settingsHint = ""
     private var lastPermissionCheck: Date?
+    private var lastSettingsLaunch: (PrivacySettings, TimeInterval)?
+    private var restarting = false
     private let topPercentageKey = "topTrackpadPercentage"
     private let hideInlineKey = "hideInlineControls"
     private let firstLaunchKey = "hasShownStartupPanel"
@@ -78,7 +80,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
 
-        if !UserDefaults.standard.bool(forKey: firstLaunchKey), !AXIsProcessTrusted() {
+        if CommandLine.arguments.contains("--show-status")
+            || (!UserDefaults.standard.bool(forKey: firstLaunchKey) && !AXIsProcessTrusted()) {
             UserDefaults.standard.set(true, forKey: firstLaunchKey)
             showStartupPanel()
         }
@@ -93,10 +96,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let panel = startupPanel ?? StartupPanel(target: self,
                                                  accessibilityAction: #selector(requestAccessibility),
                                                  inputMonitoringAction: #selector(requestInputMonitoring),
-                                                 refreshAction: #selector(refresh))
+                                                 refreshAction: #selector(refresh),
+                                                 restartAction: #selector(restartApplication),
+                                                 revealAction: #selector(revealApplication))
         startupPanel = panel
+        panel.delegate = self
+        if panel.isMiniaturized { panel.deminiaturize(nil) }
+        NSApp.activate()
         panel.makeKeyAndOrderFront(nil)
         recheckPermissions()
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        if let window = notification.object as? NSWindow, window === startupPanel {
+            recheckPermissions()
+        }
     }
 
     private func updateStartupPanel() {
@@ -109,11 +123,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if !settingsHint.isEmpty {
             lines.append(settingsHint)
         }
+        let accessibility = AXIsProcessTrusted()
+        let inputMonitoring = CGPreflightListenEventAccess()
+        let optionVerified = modifierMonitor.optionInputVerified
+        if (!accessibility || (!inputMonitoring && !optionVerified)), settingsHint.isEmpty {
+            lines.append("If Settings already shows On, re-add the running copy shown below and click Restart ContextBar.")
+        }
         startupPanel.showStatus(lines.joined(separator: "\n\n"),
-                                accessibilityGranted: AXIsProcessTrusted(),
-                                inputMonitoringGranted: CGPreflightListenEventAccess(),
-                                canRequestInputMonitoring: modifierMonitor.canRequestInputMonitoring,
-                                checkedAt: lastPermissionCheck)
+                                accessibilityGranted: accessibility,
+                                inputMonitoringGranted: inputMonitoring,
+                                optionInputVerified: optionVerified,
+                                checkedAt: lastPermissionCheck,
+                                appURL: Bundle.main.bundleURL)
     }
 
     @objc private func toggleTimelinePreview(_ item: NSMenuItem) {
@@ -282,31 +303,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         updateStartupPanel()
     }
 
-    @objc private func requestAccessibility() {
-        openPrivacySettings(.accessibility)
-        if !AXIsProcessTrusted() {
-            let prompt = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
-            _ = AXIsProcessTrustedWithOptions(prompt)
-        }
-    }
+    @objc private func requestAccessibility() { openPrivacySettings(.accessibility) }
 
-    @objc private func requestInputMonitoring() {
-        openPrivacySettings(.inputMonitoring)
-        if !CGPreflightListenEventAccess() {
-            _ = CGRequestListenEventAccess()
-        }
-    }
+    @objc private func requestInputMonitoring() { openPrivacySettings(.inputMonitoring) }
 
     @discardableResult
     private func openPrivacySettings(_ settings: PrivacySettings) -> Bool {
+        let now = ProcessInfo.processInfo.systemUptime
+        if let (previous, at) = lastSettingsLaunch, previous == settings, now - at < 0.75 {
+            return true
+        }
         startupPanel?.orderOut(nil)
         let opened = settings.open()
+        if opened { lastSettingsLaunch = (settings, now) }
         settingsHint = opened ? settings.setupInstructions
             : "Open this page manually: " + settings.manualPath + " " + settings.setupInstructions
-        if !opened {
-            showStartupPanel()
-        }
+        if !opened { showStartupPanel() }
         return opened
+    }
+
+    @objc private func restartApplication() {
+        guard !restarting else { return }
+        restarting = true
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.createsNewApplicationInstance = true
+        configuration.allowsRunningApplicationSubstitution = false
+        configuration.addsToRecentItems = false
+        configuration.arguments = ["--show-status"]
+        NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: configuration) { [weak self] app, _ in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                if let app, app.processIdentifier != getpid() {
+                    NSApp.terminate(nil)
+                } else {
+                    self.restarting = false
+                    self.settingsHint = "ContextBar could not restart. Quit it and open the copy in Applications."
+                    self.updateStartupPanel()
+                }
+            }
+        }
     }
 
     @objc private func refresh() {
@@ -341,7 +376,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func runSmokeTest(markerPath: String) {
         showStartupPanel()
         DispatchQueue.main.async {
-            guard self.startupPanel?.isVisible == true, self.statusItem.button != nil,
+            guard self.startupPanel?.isVisible == true,
+                  self.startupPanel?.level == .normal,
+                  self.startupPanel?.styleMask.contains(.nonactivatingPanel) == false,
+                  self.statusItem.button != nil,
                   self.statusItem.menu?.items.contains(where: { $0.action == #selector(self.showStartupPanel) }) == true,
                   self.statusItem.menu?.items.contains(where: { $0.action == #selector(self.revealApplication) && $0.target === self }) == true,
                   self.statusItem.menu?.items.contains(where: { $0.action == #selector(self.toggleTimelinePreview(_:)) }) == true,
@@ -371,9 +409,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 exit(EXIT_FAILURE)
             }
 
-            for settings in [PrivacySettings.accessibility, .inputMonitoring] {
+            for action in [#selector(self.requestAccessibility), #selector(self.requestInputMonitoring)] {
                 self.startupPanel?.makeKeyAndOrderFront(nil)
-                guard self.openPrivacySettings(settings), self.startupPanel?.isVisible == false else {
+                guard NSApp.sendAction(action, to: self, from: nil), self.startupPanel?.isVisible == false else {
                     fputs("Settings navigation did not open or left the status window visible.\n", stderr)
                     exit(EXIT_FAILURE)
                 }

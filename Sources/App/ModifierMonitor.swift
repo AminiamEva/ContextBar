@@ -15,14 +15,15 @@ final class ModifierMonitor: NSObject {
     var statusDidChange: (() -> Void)?
 
     var optionDown: Bool { state.isActive }
+    var optionInputVerified: Bool { receivedOptionEvent && tap != nil }
 
     var canRequestInputMonitoring: Bool {
-        !receivedOptionEvent && !CGPreflightListenEventAccess()
+        !optionInputVerified && !CGPreflightListenEventAccess()
     }
 
     var statusMessage: String {
         guard sessionActive, !sleeping else { return "Option listener paused." }
-        if receivedOptionEvent, tap != nil {
+        if optionInputVerified {
             return optionDown ? "Option is held." : "Option listener is receiving input."
         }
         if canRequestInputMonitoring {
@@ -48,13 +49,15 @@ final class ModifierMonitor: NSObject {
     deinit { detach() }
 
     func refreshPermission() {
+        let canListen = sessionActive && !sleeping && (CGPreflightListenEventAccess() || AXIsProcessTrusted())
+        if canListen, let tap, CGEvent.tapIsEnabled(tap: tap) {
+            statusDidChange?()
+            return
+        }
         resetActivation()
         detach()
         receivedOptionEvent = false
-        if sessionActive, !sleeping,
-           CGPreflightListenEventAccess() || AXIsProcessTrusted() {
-            attach()
-        }
+        if canListen { attach() }
         statusDidChange?()
     }
 
@@ -118,10 +121,6 @@ final class ModifierMonitor: NSObject {
 
     @objc private func reset(_ notification: Notification) {
         resetActivation()
-        if let tap, CGEvent.tapIsEnabled(tap: tap),
-           CGPreflightListenEventAccess() || AXIsProcessTrusted() {
-            return
-        }
         refreshPermission()
     }
 
