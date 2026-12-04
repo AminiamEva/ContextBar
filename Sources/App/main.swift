@@ -375,8 +375,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
     private func runSmokeTest(markerPath: String) {
         showStartupPanel()
-        DispatchQueue.main.async {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
             guard self.startupPanel?.isVisible == true,
+                  self.startupPanel?.isKeyWindow == true,
                   self.startupPanel?.level == .normal,
                   self.startupPanel?.styleMask.contains(.nonactivatingPanel) == false,
                   self.statusItem.button != nil,
@@ -386,7 +387,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
                   Bundle.main.bundleURL.pathExtension == "app",
                   FileManager.default.fileExists(atPath: Bundle.main.bundleURL.path),
                   self.overlay != nil
-            else { exit(EXIT_FAILURE) }
+            else {
+                fputs("ContextBar did not open its Status window as a normal foreground window.\n", stderr)
+                exit(EXIT_FAILURE)
+            }
             if let menu = self.statusItem.menu {
                 self.menuWillOpen(menu)
                 guard menu.items.contains(where: { $0.title == "Sound Settings" && $0.target === self }),
@@ -417,7 +421,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
                 }
             }
             do {
-                try Data("ContextBar launched through Launch Services\nInline button dispatched its native action\nRefresh updated permission status\nBoth settings actions opened and hid the status panel\n".utf8)
+                try Data("ContextBar launched through Launch Services with a normal key Status window\nInline button dispatched its native action\nRefresh updated permission status\nBoth settings actions opened and hid the status panel\n".utf8)
                     .write(to: URL(fileURLWithPath: markerPath), options: .atomic)
                 NSApp.terminate(nil)
             } catch {
