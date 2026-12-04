@@ -46,9 +46,9 @@ public enum MenuBarGeometry {
         }
     }
 
-    public static func buttons(in spans: [CGRect], count: Int) -> StripLayout? {
-        guard count > 0 else { return nil }
-        let widths = stride(from: 30, through: 22, by: -1).filter { width in
+    public static func buttons(in spans: [CGRect], count: Int, preferredWidth: Int = 50, minimumWidth: Int = 36) -> StripLayout? {
+        guard count > 0, minimumWidth > 0, preferredWidth >= minimumWidth else { return nil }
+        let widths = stride(from: preferredWidth, through: minimumWidth, by: -1).filter { width in
             spans.reduce(0) { total, span in total + Int(span.width) / width } >= count
         }
         let splitWidth = spans.count == 2 && count > 1
@@ -87,8 +87,8 @@ public enum MenuBarGeometry {
 
     public static func timeline(in spans: [CGRect]) -> StripLayout? {
         let minimumTotal: CGFloat = 72
-        let preferredTotal: CGFloat = 252
-        let minimumSlice: CGFloat = 26
+        let preferredTotal: CGFloat = 304
+        let minimumSlice: CGFloat = 36
         if spans.count == 2 {
             let left = spans[0]
             let right = spans[1]

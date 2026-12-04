@@ -442,7 +442,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     }
 
     private func verifyInlineButtonDispatch() -> Bool {
-        guard let layout = MenuBarGeometry.buttons(in: [CGRect(x: 0, y: 0, width: 90, height: 30)], count: 2),
+        guard let layout = MenuBarGeometry.buttons(in: [CGRect(x: 0, y: 0, width: 110, height: 30)], count: 2),
               let slice = layout.slices.first else { return false }
         let actions = [
             BarAction(id: "first", symbol: "1.circle", title: "First") { true },
@@ -495,7 +495,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
                 exit(EXIT_FAILURE)
             }
             self.pressMonitor.disarm()
-            guard self.verifyInlineButtonDispatch() else {
+            guard self.overlay?.verifyCompactButtonDispatch() == true, self.verifyInlineButtonDispatch() else {
                 fputs("The inline button did not dispatch its selected action.\n", stderr)
                 exit(EXIT_FAILURE)
             }
@@ -516,7 +516,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
                 }
             }
             do {
-                try Data("ContextBar launched through Launch Services with a frontmost normal Status window\nInline button dispatched its native action\nNative compact status item verified\nRefresh updated permission status\nBoth settings actions opened and hid the status panel\n".utf8)
+                try Data("ContextBar launched through Launch Services with a frontmost normal Status window\nInline button dispatched its native action\nNative compact status button dispatched its action\nRefresh updated permission status\nBoth settings actions opened and hid the status panel\n".utf8)
                     .write(to: URL(fileURLWithPath: markerPath), options: .atomic)
                 NSApp.terminate(nil)
             } catch {

@@ -12,6 +12,7 @@ final class StripSegmentView: NSView {
     private var activeControl: Int?
     private var pointerTracking = false
     var actionInvoked: ((BarAction) -> Void)?
+    var isDecorative = false
     var pointerMoved: ((CGFloat, Bool) -> Void)?
 
     init(slice: StripSlice, logicalWidth: CGFloat, firstControl: Int,
@@ -26,7 +27,7 @@ final class StripSegmentView: NSView {
             button.title = ""
             button.isBordered = false
             button.image = NSImage(systemSymbolName: action.symbol, accessibilityDescription: action.title)?
-                .withSymbolConfiguration(.init(pointSize: 13, weight: .medium))
+                .withSymbolConfiguration(.init(pointSize: min(23, max(18, slice.frame.height * 0.63)), weight: .semibold))
             button.imageScaling = .scaleNone
             button.toolTip = action.title
             button.setAccessibilityLabel(action.title)
@@ -79,10 +80,10 @@ final class StripSegmentView: NSView {
             let width = bounds.width / CGFloat(max(1, buttons.count))
             for index in buttons.indices {
                 let tint = activeControl == index ? NSColor.controlAccentColor.withAlphaComponent(0.18)
-                    : NSColor.labelColor.withAlphaComponent(0.055)
+                    : NSColor.labelColor.withAlphaComponent(0.085)
                 tint.setFill()
                 let cell = CGRect(x: CGFloat(index) * width, y: 0, width: width, height: bounds.height)
-                NSBezierPath(roundedRect: cell.insetBy(dx: 1.5, dy: 3), xRadius: 5, yRadius: 5).fill()
+                NSBezierPath(roundedRect: cell.insetBy(dx: 2, dy: 2), xRadius: 6, yRadius: 6).fill()
             }
         }
     }
@@ -106,6 +107,10 @@ final class StripSegmentView: NSView {
 
     @objc private func invoke(_ sender: NSButton) {
         actionInvoked?(actions[sender.tag])
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        isDecorative ? nil : super.hitTest(point)
     }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { currentProgress != nil }

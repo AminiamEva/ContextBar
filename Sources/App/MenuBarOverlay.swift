@@ -33,6 +33,7 @@ final class MenuBarOverlay: NSObject {
     private let anchor: NSStatusBarButton
     private var panels: [NSPanel] = []
     private var compactItem: NSStatusItem?
+    private var compactButtons: [NSStatusItem] = []
     private var compactView: StripSegmentView?
     private var segments: [StripSegmentView] = []
     private var timeline: MediaTimeline?
@@ -68,13 +69,18 @@ final class MenuBarOverlay: NSObject {
 
     var trackpadControlCount: Int {
         if compactItem?.isVisible == true,
-           compactView?.window?.occlusionState.contains(.visible) != true {
-            return 0
-        }
+           compactView?.window?.occlusionState.contains(.visible) != true { return 0 }
+        if hasCompactButtons, !compactButtons.contains(where: {
+            $0.isVisible && $0.button?.window?.occlusionState.contains(.visible) == true
+        }) { return 0 }
         return timelineEnabled ? 1 : displayedActions.count
     }
 
-    var hasCompactControls: Bool { compactItem?.isVisible == true && compactView != nil }
+    private var hasCompactButtons: Bool { compactButtons.contains { $0.isVisible } }
+
+    var hasCompactControls: Bool {
+        hasCompactButtons || (compactItem?.isVisible == true && compactView != nil)
+    }
     var layoutDidInvalidate: (() -> Void)?
     var actionInvoked: ((BarAction) -> Void)?
     var pinnedActions: (() -> [BarAction])?
@@ -202,6 +208,10 @@ final class MenuBarOverlay: NSObject {
 
     private func refreshSelection() {
         segments.forEach { $0.setSelection(selection, optionDown: optionDown) }
+        for item in compactButtons where item.isVisible {
+            guard let button = item.button else { continue }
+            button.contentTintColor = button.tag == selection ? .controlAccentColor : nil
+        }
     }
 
     private func refreshProgress() {
@@ -214,6 +224,7 @@ final class MenuBarOverlay: NSObject {
         layoutDidInvalidate?()
         panels.forEach { $0.orderOut(nil) }
         compactItem?.isVisible = false
+        compactButtons.forEach { $0.isVisible = false }
         draggingSystemSlider = false
         pendingSystemAdjustment = nil
         selection = nil
@@ -226,7 +237,7 @@ final class MenuBarOverlay: NSObject {
     }
 
     @objc private func environmentChanged(_ notification: Notification) {
-        if compactItem?.isVisible == true,
+        if hasCompactControls,
            notification.name == NSWindow.didMoveNotification
              || notification.name == NSWindow.didChangeOcclusionStateNotification { return }
         invalidate()
@@ -270,6 +281,7 @@ final class MenuBarOverlay: NSObject {
             return
         }
         let frontmost = NSWorkspace.shared.frontmostApplication
+        statusMessage = "Accessibility is required to locate the app menus."
         var usingInline = false
         defer {
             if !usingInline { showCompact(for: frontmost) }
@@ -292,40 +304,39 @@ final class MenuBarOverlay: NSObject {
             focusObserver = observer
         }
 
-        let barHeight = screen.frame.maxY - screen.visibleFrame.maxY
-        let nominalHeight = max(screen.safeAreaInsets.top, NSStatusBar.system.thickness)
-        guard barHeight >= NSStatusBar.system.thickness - 2, barHeight <= nominalHeight + 2,
-              barHeight > 0
+        let anchorFrame = anchorWindow.convertToScreen(anchor.convert(anchor.bounds, to: nil))
+        let barHeight = screen.frame.maxY - anchorFrame.minY
+        guard anchorFrame.intersects(screen.frame), anchorFrame.height >= 12,
+              abs(screen.frame.maxY - anchorFrame.maxY) <= 18, (18...64).contains(barHeight)
         else {
-            statusMessage = "The system menu bar is hidden or its bounds could not be confirmed."
+            statusMessage = "The native menu bar button could not be located at the top of the screen."
             return
         }
 
         let bar = CGRect(x: screen.frame.minX, y: screen.frame.maxY - barHeight,
                          width: screen.frame.width, height: barHeight)
-        guard let menus = MenuBarBounds.applicationRects(pid: frontmost.processIdentifier, desktopTop: desktopTop),
-              menus.contains(where: { $0.intersects(bar) })
-        else {
-            statusMessage = "The active app menu bounds could not be read. Switch to Finder and click Refresh."
-            return
-        }
-        guard let items = MenuBarBounds.statusRects(anchorWindow: anchorWindow.windowNumber,
-                                                    menuBar: bar, desktopTop: desktopTop)
-        else {
-            statusMessage = "The system status item bounds could not be confirmed."
+        var cutout: CGRect?
+        if let left = screen.auxiliaryTopLeftArea, let right = screen.auxiliaryTopRightArea,
+           right.minX > left.maxX {
+            cutout = CGRect(x: left.maxX, y: bar.minY,
+                            width: right.minX - left.maxX, height: bar.height)
+        } else if screen.safeAreaInsets.top > 0 {
+            statusMessage = "The display reports an obstruction but its exact edges are unavailable."
             return
         }
 
-        var cutout: CGRect?
-        if screen.safeAreaInsets.top > 0 {
-            guard let left = screen.auxiliaryTopLeftArea, let right = screen.auxiliaryTopRightArea,
-                  right.minX > left.maxX
-            else {
-                statusMessage = "The display cutout bounds could not be confirmed."
-                return
-            }
-            cutout = CGRect(x: left.maxX, y: bar.minY,
-                            width: right.minX - left.maxX, height: bar.height)
+        guard let menus = MenuBarBounds.applicationRects(pid: frontmost.processIdentifier, desktopTop: desktopTop,
+                                                        bar: bar, rightLimit: cutout?.minX ?? anchorFrame.minX),
+              menus.contains(where: { $0.intersects(bar) })
+        else {
+            statusMessage = "Could not read the front app's menu bounds."
+            return
+        }
+        let items = MenuBarBounds.statusRects(anchorWindow: anchorWindow.windowNumber, anchorFrame: anchorFrame,
+                                             menuBar: bar, desktopTop: desktopTop)
+        guard !items.isEmpty else {
+            statusMessage = "Could not read the system status item bounds."
+            return
         }
 
         let spans = MenuBarGeometry.availableSpans(in: bar, after: menus, before: items, excluding: cutout)
@@ -379,7 +390,7 @@ final class MenuBarOverlay: NSObject {
 
     private func showCompact(for app: NSRunningApplication?) {
         let height = NSStatusBar.system.thickness
-        let rect = CGRect(x: 0, y: 0, width: 104, height: height)
+        let rect = CGRect(x: 0, y: 0, width: 146, height: height)
         if let layout = MenuBarGeometry.timeline(in: [rect]) {
             if let systemSlider, let value = systemSlider.value {
                 showCompact(layout, progress: value)
@@ -401,12 +412,52 @@ final class MenuBarOverlay: NSObject {
 
         let pinned = Array((pinnedActions?() ?? []).prefix(1))
         let actions = Array((BarActions.context(for: app).prefix(2) + pinned + BarActions.system()).prefix(3))
-        guard let layout = MenuBarGeometry.buttons(in: [rect], count: actions.count) else { return }
+        let reason = statusMessage
+        showCompactButtons(actions)
+        statusMessage = "Compact controls. Split layout: " + reason
+    }
+
+    private func showCompactButtons(_ actions: [BarAction]) {
         displayedActions = actions
-        showCompact(layout, progress: nil)
-        statusMessage = AXIsProcessTrusted()
-            ? "Controls are in the compact menu bar strip because the inline area could not be verified."
-            : "Compact controls are next to the ContextBar icon. Enable Accessibility for contextual controls and split layout."
+        timelineEnabled = false
+        segments.removeAll(keepingCapacity: true)
+        while compactButtons.count < actions.count {
+            compactButtons.append(NSStatusBar.system.statusItem(withLength: 44))
+        }
+        for (slot, item) in compactButtons.enumerated() {
+            item.isVisible = slot < actions.count
+            guard item.isVisible, let button = item.button else { continue }
+            let index = actions.count - 1 - slot
+            let action = actions[index]
+            button.tag = index
+            button.image = NSImage(systemSymbolName: action.symbol, accessibilityDescription: action.title)?
+                .withSymbolConfiguration(.init(pointSize: 20, weight: .semibold))
+            button.imageScaling = .scaleNone
+            button.toolTip = action.title
+            button.setAccessibilityLabel(action.title)
+            button.target = self
+            button.action = #selector(performCompactAction(_:))
+        }
+        refreshSelection()
+    }
+
+    @objc private func performCompactAction(_ button: NSStatusBarButton) {
+        guard displayedActions.indices.contains(button.tag) else { return }
+        actionInvoked?(displayedActions[button.tag])
+    }
+
+    func verifyCompactButtonDispatch() -> Bool {
+        hideStrip()
+        let original = actionInvoked
+        var invoked: String?
+        actionInvoked = { invoked = $0.id }
+        defer {
+            actionInvoked = original
+            refreshNow()
+        }
+        showCompactButtons([BarAction(id: "compact-test", symbol: "speaker.wave.2", title: "Test") { true }])
+        compactButtons.first?.button?.performClick(nil)
+        return invoked == "compact-test"
     }
 
     private func showCompact(_ layout: StripLayout, progress: CGFloat?) {
@@ -428,17 +479,10 @@ final class MenuBarOverlay: NSObject {
         let view = StripSegmentView(slice: slice, logicalWidth: layout.logicalWidth,
                                     firstControl: 0, controls: progress == nil ? displayedActions : [],
                                     progress: progress)
-        let version = layoutVersion
-        view.actionInvoked = { [weak self] action in
-            guard let self, self.layoutVersion == version else { return }
-            self.actionInvoked?(action)
-        }
-        view.pointerMoved = { [weak self, weak view] screenX, commit in
-            guard let self, self.layoutVersion == version, let view, let window = view.window else { return }
-            let origin = window.convertPoint(toScreen: view.convert(.zero, to: nil))
-            let x = screenX - origin.x + slice.frame.minX
-            self.movePointer(in: layout, x: x, commit: commit)
-        }
+        view.isDecorative = true
+        button.target = self
+        button.action = #selector(clickCompactSlider(_:))
+        button.setAccessibilityLabel(systemSlider?.title ?? "Playback Position")
         if let systemSlider, progress != nil { view.toolTip = systemSlider.title }
         view.frame = CGRect(origin: .zero, size: CGSize(width: layout.logicalWidth, height: slice.frame.height))
         view.autoresizingMask = [.height]
@@ -446,6 +490,13 @@ final class MenuBarOverlay: NSObject {
         compactView = view
         segments = [view]
         refreshSelection()
+    }
+
+    @objc private func clickCompactSlider(_ sender: NSStatusBarButton) {
+        guard timelineEnabled, let window = sender.window, sender.bounds.width > 0 else { return }
+        let point = sender.convert(window.convertPoint(fromScreen: NSEvent.mouseLocation), from: nil)
+        commitProgress(min(1, max(0, point.x / sender.bounds.width)))
+        refreshProgress()
     }
 
     private func makePanel() -> NSPanel {

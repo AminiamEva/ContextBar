@@ -11,23 +11,36 @@ final class MenuBarGeometryTests: XCTestCase {
 
     func testUsesGlobalCoordinatesWithoutNotch() throws {
         let layout = try XCTUnwrap(MenuBarGeometry.buttons(in: spans(), count: 5))
-        XCTAssertEqual(layout.slices.map(\.frame), [CGRect(x: -554, y: 700, width: 150, height: 24)])
+        XCTAssertEqual(layout.slices.map(\.frame), [CGRect(x: -554, y: 700, width: 250, height: 24)])
     }
 
     func testKeepsWholeButtonsOnEachSide() throws {
         let layout = try XCTUnwrap(MenuBarGeometry.buttons(in: spans(notch: notch), count: 5))
         XCTAssertEqual(layout.slices.count, 2)
-        XCTAssertEqual(layout.slices[0].frame.width, 90)
-        XCTAssertEqual(layout.slices[1].frame.width, 60)
-        XCTAssertEqual(layout.slices[1].logicalStart, 90)
+        XCTAssertEqual(layout.slices[0].frame.width, 126)
+        XCTAssertEqual(layout.slices[1].frame.width, 84)
+        XCTAssertEqual(layout.slices[1].logicalStart, 126)
         XCTAssertLessThan(layout.slices[0].frame.maxX, notch.minX)
         XCTAssertGreaterThan(layout.slices[1].frame.minX, notch.maxX)
     }
 
     func testCompressesButtonsToUseNarrowerSide() throws {
-        let rightStatus = CGRect(x: -336, y: 700, width: 32, height: 24)
+        let rightStatus = CGRect(x: -320, y: 700, width: 32, height: 24)
         let layout = try XCTUnwrap(MenuBarGeometry.buttons(in: spans(notch: notch, status: [rightStatus]), count: 4))
-        XCTAssertEqual(layout.slices.map(\.frame.width), [72, 24])
+        XCTAssertEqual(layout.slices.map(\.frame.width), [120, 40])
+    }
+
+    func testWideMenuLayoutKeepsLargeControlsOnBothSides() throws {
+        let screen = CGRect(x: 0, y: 870, width: 1710, height: 34)
+        let cutout = CGRect(x: 785, y: 870, width: 140, height: 34)
+        let commands = [CGRect(x: 0, y: 870, width: 610, height: 34)]
+        let extras = [CGRect(x: 1230, y: 870, width: 29, height: 34)]
+        let spans = MenuBarGeometry.availableSpans(in: screen, after: commands, before: extras, excluding: cutout)
+        let layout = try XCTUnwrap(MenuBarGeometry.buttons(in: spans, count: 7))
+        XCTAssertEqual(layout.slices.map(\.frame.width), [150, 200])
+        XCTAssertEqual(layout.slices[0].frame.maxX, cutout.minX - 6)
+        XCTAssertEqual(layout.slices[1].frame.minX, cutout.maxX + 6)
+        XCTAssertLessThan(layout.slices[1].frame.maxX, 1230)
     }
 
     func testTimelineJoinsAtSameLogicalPositionAndSkipsNotch() throws {
