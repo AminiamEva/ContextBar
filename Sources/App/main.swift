@@ -1,13 +1,16 @@
 import AppKit
 import ApplicationServices
+import TrackpadInput
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private var overlay: MenuBarOverlay?
     private let modifierMonitor = ModifierMonitor()
-    private lazy var startupPanel = StartupPanel(target: self,
-                                                 permissionAction: #selector(requestAccessibility),
-                                                 refreshAction: #selector(refresh))
+    private let touchBackend = MultitouchBackend()
+    private var startupPanel: StartupPanel?
+    private var selection: Int?
+    private var trackpadStatus = ""
+    private let topPercentageKey = "topTrackpadPercentage"
     private let firstLaunchKey = "hasShownStartupPanel"
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -25,21 +28,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let menu = NSMenu()
             let status = menu.addItem(withTitle: "运行状态…", action: #selector(showStartupPanel), keyEquivalent: "")
             status.target = self
+            let range = menu.addItem(withTitle: "触控板顶部区域", action: nil, keyEquivalent: "")
+            let percentages = NSMenu()
+            for percentage in 10...12 {
+                let item = percentages.addItem(withTitle: "\(percentage)%", action: #selector(setTopPercentage(_:)), keyEquivalent: "")
+                item.target = self
+                item.tag = percentage
+                item.state = percentage == topPercentage ? .on : .off
+            }
+            range.submenu = percentages
             menu.addItem(.separator())
             menu.addItem(withTitle: "退出 ContextBar", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
             statusItem.menu = menu
 
             overlay = MenuBarOverlay(anchor: button)
-            modifierMonitor.optionDidChange = { [weak self, weak button] down in
-                self?.overlay?.setOptionDown(down)
-                button?.image = NSImage(systemSymbolName: down ? "option" : "slider.horizontal.3",
-                                        accessibilityDescription: down ? "ContextBar Option 已激活" : "ContextBar")
-                self?.updateStartupPanel()
+            modifierMonitor.optionDidChange = { [weak self] down in
+                self?.optionChanged(down)
             }
             modifierMonitor.refreshPermission()
             overlay?.statusDidChange = { [weak self] _ in
-                guard let self, self.startupPanel.isVisible else { return }
-                self.updateStartupPanel()
+                self?.updateStartupPanel()
             }
         }
 
@@ -61,15 +69,73 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func showStartupPanel() {
+        let panel = startupPanel ?? StartupPanel(target: self,
+                                                 permissionAction: #selector(requestAccessibility),
+                                                 refreshAction: #selector(refresh))
+        startupPanel = panel
+        panel.orderFrontRegardless()
         updateStartupPanel()
-        startupPanel.orderFrontRegardless()
         overlay?.invalidate()
     }
 
     private func updateStartupPanel() {
         let message = overlay?.statusMessage ?? "系统未能创建菜单栏状态项。请退出 ContextBar 后重新打开。"
-        let modifier = modifierMonitor.optionDown ? "\nOption 已按下" : ""
-        startupPanel.showStatus(message + modifier, canRequestPermission: overlay != nil && !AXIsProcessTrusted())
+        guard let startupPanel, startupPanel.isVisible else { return }
+        let detail = modifierMonitor.optionDown ? "\n" + trackpadStatus : ""
+        startupPanel.showStatus(message + detail, canRequestPermission: overlay != nil && !AXIsProcessTrusted())
+    }
+
+    private var topPercentage: Int {
+        let saved = UserDefaults.standard.integer(forKey: topPercentageKey)
+        return (10...12).contains(saved) ? saved : 12
+    }
+
+    @objc private func setTopPercentage(_ sender: NSMenuItem) {
+        UserDefaults.standard.set(sender.tag, forKey: topPercentageKey)
+        sender.menu?.items.forEach { $0.state = $0 === sender ? .on : .off }
+    }
+
+    private func optionChanged(_ down: Bool) {
+        overlay?.setOptionDown(down)
+        selection = nil
+        updateStatusItem()
+        if down {
+            let result = touchBackend.start(topFraction: Float(topPercentage) / 100,
+                                            controlCount: MenuBarOverlay.controls.count) { [weak self] index in
+                guard let self, self.modifierMonitor.optionDown,
+                      AXIsProcessTrusted(), NSEvent.modifierFlags.contains(.option)
+                else { return }
+                self.selection = index
+                self.overlay?.setSelection(index)
+                self.updateStatusItem()
+            }
+            switch result {
+            case .listening:
+                trackpadStatus = "Option 已按下。请用单指触摸内置触控板顶部。"
+            case .frameworkUnavailable:
+                trackpadStatus = "Option 已按下。当前系统的触控板接口不可用。"
+            case .builtInTrackpadUnavailable:
+                trackpadStatus = "Option 已按下。未识别到内置触控板。"
+            case .couldNotStart:
+                trackpadStatus = "Option 已按下。内置触控板监听启动失败。"
+            }
+        } else {
+            touchBackend.stop()
+            overlay?.setSelection(nil)
+        }
+        updateStartupPanel()
+    }
+
+    private func updateStatusItem() {
+        var symbol = modifierMonitor.optionDown ? "option" : "slider.horizontal.3"
+        var label = modifierMonitor.optionDown ? "ContextBar Option 已激活" : "ContextBar"
+        if let selection {
+            (symbol, label) = MenuBarOverlay.controls[selection]
+        }
+        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
+        statusItem.button?.image = image
+        statusItem.button?.title = image == nil ? "CB" : ""
+        statusItem.button?.toolTip = label
     }
 
     @objc private func requestAccessibility() {
@@ -88,7 +154,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func runSmokeTest(markerPath: String) {
         showStartupPanel()
         DispatchQueue.main.async {
-            guard self.startupPanel.isVisible, self.statusItem.button != nil,
+            guard self.startupPanel?.isVisible == true, self.statusItem.button != nil,
                   self.statusItem.menu?.items.first?.action == #selector(self.showStartupPanel),
                   self.overlay != nil
             else { exit(EXIT_FAILURE) }

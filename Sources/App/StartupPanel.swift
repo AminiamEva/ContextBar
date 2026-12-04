@@ -16,7 +16,7 @@ final class StartupPanel: NSPanel {
 
         let heading = NSTextField(labelWithString: "ContextBar 已启动")
         heading.font = .systemFont(ofSize: 19, weight: .semibold)
-        let stage = NSTextField(labelWithString: "P2 Option 激活测试")
+        let stage = NSTextField(labelWithString: "P3 触控板高亮测试")
         stage.textColor = .secondaryLabelColor
 
         permissionButton.target = target

@@ -27,7 +27,7 @@ jobs:
           test "${sdk%%.*}" -ge 26
           swift --version
 
-      - name: Test menu bar geometry
+      - name: Test menu bar geometry and touch tracking
         run: swift test --arch arm64 -Xswiftc -warnings-as-errors
 
       - name: Build and sign

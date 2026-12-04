@@ -11,6 +11,7 @@ final class MenuBarOverlay: NSObject {
     private var sleeping = false
     private var icons: [NSImageView] = []
     private var optionDown = false
+    private var selection: Int?
     private var layoutVisible = false
     var statusDidChange: ((String) -> Void)?
     private(set) var statusMessage = "正在检测菜单栏…" {
@@ -21,7 +22,7 @@ final class MenuBarOverlay: NSObject {
         }
     }
 
-    private static let controls = [
+    static let controls = [
         ("speaker.wave.2", "Volume"),
         ("sun.max", "Brightness"),
         ("playpause", "Playback"),
@@ -73,13 +74,27 @@ final class MenuBarOverlay: NSObject {
 
     func setOptionDown(_ down: Bool) {
         optionDown = down
-        for icon in icons {
-            icon.contentTintColor = down ? .labelColor : .secondaryLabelColor
+        if !down {
+            selection = nil
         }
+        refreshTints()
         if layoutVisible {
             reportVisibleLayout()
         } else if AXIsProcessTrusted() {
             statusDidChange?(statusMessage)
+        }
+    }
+
+    func setSelection(_ selection: Int?) {
+        guard self.selection != selection else { return }
+        self.selection = selection
+        refreshTints()
+    }
+
+    private func refreshTints() {
+        for (index, icon) in icons.enumerated() {
+            icon.contentTintColor = index == selection ? .controlAccentColor
+                : optionDown ? .labelColor : .secondaryLabelColor
         }
     }
 

@@ -1,12 +1,12 @@
 # ContextBar
 
-ContextBar 面向搭载 Apple Silicon 的 MacBook，在 macOS 菜单栏的空白区域提供与前台应用相关的控制项。当前为 P1 布局验收版，安装后显示一个原生状态项。授予辅助功能权限后，如果可确认菜单栏空白区域，应用会在同一行显示五个测试图标。Option 激活和触控板输入从后续阶段开始验证。
+ContextBar 面向搭载 Apple Silicon 的 MacBook，在 macOS 菜单栏的空白区域提供与前台应用相关的控制项。当前为 P3 触控板高亮测试版。按住任一 Option 键，用单指从内置触控板顶部触下并横向移动。浮层可见时对应控件高亮，右侧 ContextBar 图标也会显示选中的控件。松开 Option 即取消。此阶段验证触点和原生输入共存，物理按压执行尚待 P4。
 
 ## 安装
 
 在仓库的 Actions 页面打开成功的 **macOS arm64** 运行，下载 **ContextBar-arm64** 产物。解压 Actions 的下载文件，再解压里面的 `ContextBar-arm64.zip`，将 `ContextBar.app` 移至「应用程序」。标签构建将同一个 ZIP 附在 GitHub Release 中。
 
-应用包设置的最低系统版本为 macOS 14，当前 CI 使用 Apple Silicon 的 macOS 26。目标设备为 Apple Silicon MacBook Air，macOS 27.2.1 上的菜单栏和触控板行为需要真机验收。P1 需要辅助功能权限读取前台应用的菜单边界。在 ContextBar 状态项中选择 **Allow Accessibility…**，授权后从同一菜单选择 **Refresh ContextBar**。空白区域无法确认时只保留状态项。应用采用临时代码签名，未进行 Apple 公证，首次打开时可能需要在「系统设置 → 隐私与安全性」中手动允许打开。
+应用包设置的最低系统版本为 macOS 14，当前 CI 使用 Apple Silicon 的 macOS 26。目标设备为 Apple Silicon MacBook Air，macOS 27.2.1 上的菜单栏和触控板行为需要真机验收。首次启动会显示运行状态。也可以从 ContextBar 状态项选择「运行状态…」。如显示尚未授权，选择「打开辅助功能设置」，在设备控制与数据访问列表中启用 ContextBar；列表中没有时通过「+」添加「应用程序」中的 ContextBar.app。返回后选择「重新检测」。顶部区域默认 12%，可从菜单改为 10% 或 11%。应用采用临时代码签名，未进行 Apple 公证，首次打开时可能需要在「系统设置 → 隐私与安全性」中手动允许打开。
 
 ## 开发
 

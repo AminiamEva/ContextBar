@@ -7,7 +7,9 @@ let package = Package(
     products: [.executable(name: "ContextBar", targets: ["ContextBar"])],
     targets: [
         .target(name: "Geometry", path: "Sources/Geometry"),
-        .executableTarget(name: "ContextBar", dependencies: ["Geometry"], path: "Sources/App"),
-        .testTarget(name: "GeometryTests", dependencies: ["Geometry"])
+        .target(name: "TrackpadInput"),
+        .executableTarget(name: "ContextBar", dependencies: ["Geometry", "TrackpadInput"], path: "Sources/App"),
+        .testTarget(name: "GeometryTests", dependencies: ["Geometry"]),
+        .testTarget(name: "TrackpadInputTests", dependencies: ["TrackpadInput"])
     ]
 )
