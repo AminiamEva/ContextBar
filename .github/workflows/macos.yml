@@ -1,0 +1,66 @@
+name: macOS arm64
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify Apple Silicon and SDK
+        run: |
+          test "$(uname -m)" = arm64
+          sw_vers
+          xcodebuild -version
+          sdk="$(xcrun --sdk macosx --show-sdk-version)"
+          echo "macOS SDK: $sdk"
+          test "${sdk%%.*}" -ge 26
+          swift --version
+
+      - name: Build and sign
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            export CONTEXTBAR_VERSION="${GITHUB_REF_NAME#v}"
+          fi
+          Scripts/package.sh "$RUNNER_TEMP/contextbar-dist"
+
+      - name: Smoke-test packaged app
+        run: Scripts/smoke-test.sh "$RUNNER_TEMP/contextbar-dist/ContextBar-arm64.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ContextBar-arm64
+          path: ${{ runner.temp }}/contextbar-dist/ContextBar-arm64.zip
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: macos-26
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ContextBar-arm64
+      - name: Publish tagged build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" ContextBar-arm64.zip --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$GITHUB_REF_NAME" ContextBar-arm64.zip --verify-tag --generate-notes --repo "$GITHUB_REPOSITORY"
+          fi

@@ -1,0 +1,18 @@
+# 技术调研与验收顺序
+
+P0 采用 Swift Package Manager 管理一个 AppKit 可执行文件。应用包以 `LSUIElement` 运行，菜单栏状态项提供退出入口。CI 检查 runner 架构和 SDK、以错误级别处理编译警告、打包并验证临时代码签名，随后从 ZIP 解压出来的包启动 AppKit 并验证状态项已创建。
+
+## 后续阶段的验证边界
+
+- P1 使用 [AXUIElement](https://developer.apple.com/documentation/applicationservices/axuielement_h) 获取左侧应用菜单范围，结合 AppKit 屏幕几何检测菜单栏位置和刘海区域。右侧状态项边界必须有可信来源。边界不明确或菜单栏不可见时隐藏 [NSPanel](https://developer.apple.com/documentation/appkit/nspanel)。先验证五个固定按钮在不同前台应用、刘海屏及多屏环境下的布局。
+- P2 使用公开修饰键事件监听，验证左右 Option、Option 快捷键、唤醒与权限变化。P3 再验证内置触控板的顶部坐标方向、设备识别和多指取消。
+- P4 验证按压归属和事件隔离。私有触点回调与系统鼠标事件是独立数据流，输入的设备归属与按下、松开的配对都需要在真机验证。P5 接入具有可用性探测的系统动作。
+- P6 使用 NSWorkspace、AXObserver、去抖和有限树遍历更新上下文。P7 验证屏幕锁定、权限恢复、睡眠和功耗。性能指标以真实硬件和空白基线对比为准。
+
+## 参考项目
+
+- [NumPad](https://github.com/alonbl/NumPad)（BSD-3-Clause）演示通过动态加载 MultitouchSupport 获取原始触点并配合事件 tap。动态符号检测只能验证符号存在，触点布局与设备语义仍需真机验证。
+- [Ice](https://github.com/jordanbaird/Ice)（GPL-3.0）展示菜单栏布局管理与 macOS 版本适配的复杂性。ContextBar 独立实现几何和降级逻辑。
+- [Hammerspoon](https://github.com/Hammerspoon/hammerspoon/blob/master/extensions/eventtap/libeventtap.m)（MIT）的事件 tap 实现供研究回调、禁用与重新启用的行为。
+- [Pock](https://github.com/pock/pock)（MIT）提供实体 Touch Bar 的控件组织参考。ContextBar 的显示后端使用 AppKit。
+- [GitHub-hosted runner 列表](https://docs.github.com/en/actions/how-tos/write-workflows/choose-where-workflows-run/choose-the-runner-for-a-job)列出 `macos-26` 为 Apple Silicon runner，工作流还会检查实际运行环境。
