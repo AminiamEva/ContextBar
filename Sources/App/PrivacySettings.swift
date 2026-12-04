@@ -20,6 +20,15 @@ enum PrivacySettings {
         }
     }
 
+    var setupInstructions: String {
+        switch self {
+        case .accessibility:
+            return "Enable ContextBar in Accessibility. If it is missing, click + and select ContextBar.app."
+        case .inputMonitoring:
+            return "If ContextBar is missing from Input Monitoring, click + and select ContextBar.app in Applications. The ContextBar menu can show the running app in Finder."
+        }
+    }
+
     @discardableResult
     func openPane() -> Bool {
         let panes = [

@@ -40,6 +40,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 item.state = percentage == topPercentage ? .on : .off
             }
             range.submenu = percentages
+            let reveal = menu.addItem(withTitle: "Show ContextBar in Finder", action: #selector(revealApplication), keyEquivalent: "")
+            reveal.target = self
             menu.addItem(.separator())
             menu.addItem(withTitle: "Quit ContextBar", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
             statusItem.menu = menu
@@ -97,6 +99,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                 inputMonitoringGranted: CGPreflightListenEventAccess(),
                                 canRequestInputMonitoring: modifierMonitor.canRequestInputMonitoring,
                                 checkedAt: lastPermissionCheck)
+    }
+
+    @objc private func revealApplication() {
+        NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
     }
 
     private var topPercentage: Int {
@@ -169,8 +175,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func openPrivacySettings(_ settings: PrivacySettings) -> Bool {
         startupPanel?.orderOut(nil)
         let opened = settings.open()
-        settingsHint = opened ? "Find ContextBar under " + settings.manualPath
-            : "Open this page manually: " + settings.manualPath
+        settingsHint = opened ? settings.setupInstructions
+            : "Open this page manually: " + settings.manualPath + " " + settings.setupInstructions
         if !opened {
             showStartupPanel()
         }
@@ -194,6 +200,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         DispatchQueue.main.async {
             guard self.startupPanel?.isVisible == true, self.statusItem.button != nil,
                   self.statusItem.menu?.items.first?.action == #selector(self.showStartupPanel),
+                  self.statusItem.menu?.items.contains(where: { $0.action == #selector(self.revealApplication) && $0.target === self }) == true,
+                  Bundle.main.bundleURL.pathExtension == "app",
+                  FileManager.default.fileExists(atPath: Bundle.main.bundleURL.path),
                   self.overlay != nil
             else { exit(EXIT_FAILURE) }
             let previousCheck = self.lastPermissionCheck
