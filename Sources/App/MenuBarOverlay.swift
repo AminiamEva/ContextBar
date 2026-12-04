@@ -44,6 +44,9 @@ final class MenuBarOverlay: NSObject {
     private var touchProgress: CGFloat?
     private var pointerProgress: CGFloat?
     private var committedProgress: CGFloat = 0
+    private var draggingSystemSlider = false
+    private var lastSystemAdjustment: TimeInterval = 0
+    private var pendingSystemAdjustment: CGFloat?
     private var layoutVersion = 0
 
     var usesContinuousInput: Bool { timelineEnabled }
@@ -139,6 +142,7 @@ final class MenuBarOverlay: NSObject {
     func setOptionDown(_ down: Bool) {
         optionDown = down
         if !down {
+            finishTrackpadDrag()
             selection = nil
             touchProgress = nil
             refreshProgress()
@@ -149,6 +153,15 @@ final class MenuBarOverlay: NSObject {
     func setSelection(_ index: Int?, position: Float?) {
         if timelineEnabled {
             touchProgress = position.map { CGFloat($0) }
+            if draggingSystemSlider, let touchProgress {
+                pendingSystemAdjustment = touchProgress
+                let now = ProcessInfo.processInfo.systemUptime
+                if now - lastSystemAdjustment >= 0.05 {
+                    commitProgress(touchProgress)
+                    pendingSystemAdjustment = nil
+                    lastSystemAdjustment = now
+                }
+            }
             refreshProgress()
         } else if index != selection {
             selection = index
@@ -163,6 +176,10 @@ final class MenuBarOverlay: NSObject {
             return { [weak self] in
                 guard let self, self.layoutVersion == version else { return }
                 self.commitProgress(fraction)
+                if self.systemSlider != nil {
+                    self.draggingSystemSlider = true
+                    self.lastSystemAdjustment = ProcessInfo.processInfo.systemUptime
+                }
                 self.touchProgress = nil
                 self.refreshProgress()
             }
@@ -173,6 +190,14 @@ final class MenuBarOverlay: NSObject {
             guard let self, self.layoutVersion == version else { return }
             self.actionInvoked?(action)
         }
+    }
+
+    func finishTrackpadDrag() {
+        guard draggingSystemSlider else { return }
+        draggingSystemSlider = false
+        if let pendingSystemAdjustment { commitProgress(pendingSystemAdjustment) }
+        pendingSystemAdjustment = nil
+        refreshProgress()
     }
 
     private func refreshSelection() {
@@ -189,6 +214,8 @@ final class MenuBarOverlay: NSObject {
         layoutDidInvalidate?()
         panels.forEach { $0.orderOut(nil) }
         compactItem?.isVisible = false
+        draggingSystemSlider = false
+        pendingSystemAdjustment = nil
         selection = nil
         timeline = nil
         displayedActions.removeAll(keepingCapacity: true)

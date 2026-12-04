@@ -9,6 +9,7 @@ final class TrackpadPressMonitor {
     private var buttons = TrackpadPressPair()
     private var armed = false
     private var drainTimer: Timer?
+    var pressEnded: (() -> Void)?
     var prepareAction: (() -> (() -> Void)?)?
 
     deinit { removeTap() }
@@ -59,7 +60,10 @@ final class TrackpadPressMonitor {
             if buttons.isPaired, let tap {
                 CGEvent.tapEnable(tap: tap, enable: true)
             } else {
-                DispatchQueue.main.async { [weak self] in self?.removeTap() }
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, !self.armed, !self.buttons.isPaired else { return }
+                    self.removeTap()
+                }
             }
             return false
         case .leftMouseDown:
@@ -82,6 +86,7 @@ final class TrackpadPressMonitor {
             guard buttons.end(number: number) else { return false }
             drainTimer?.invalidate()
             drainTimer = nil
+            DispatchQueue.main.async { [weak self] in self?.pressEnded?() }
             if !armed {
                 DispatchQueue.main.async { [weak self] in
                     guard let self, !self.armed, !self.buttons.isPaired else { return }
@@ -98,6 +103,7 @@ final class TrackpadPressMonitor {
         let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
             guard let self, !CGEventSource.buttonState(.hidSystemState, button: .left) else { return }
             self.buttons = TrackpadPressPair()
+            self.pressEnded?()
             if self.armed {
                 self.drainTimer?.invalidate()
                 self.drainTimer = nil

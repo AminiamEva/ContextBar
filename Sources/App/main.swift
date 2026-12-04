@@ -66,6 +66,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             overlay?.actionInvoked = { [weak self] action in self?.perform(action) }
             overlay?.layoutDidInvalidate = { [weak self] in self?.cancelTrackpadSelection() }
             pressMonitor.prepareAction = { [weak self] in self?.prepareTrackpadPress() }
+            pressMonitor.pressEnded = { [weak self] in self?.overlay?.finishTrackpadDrag() }
             overlay?.pinnedActions = { [weak self] in self?.pinned.actions() ?? [] }
             overlay?.enabled = !UserDefaults.standard.bool(forKey: hideInlineKey)
             pinned.didChange = { [weak self] in self?.overlay?.invalidate() }
