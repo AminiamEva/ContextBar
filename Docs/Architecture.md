@@ -2,6 +2,12 @@
 
 P0 采用 Swift Package Manager 管理一个 AppKit 可执行文件。应用包以 `LSUIElement` 运行，菜单栏状态项提供退出入口。CI 检查 runner 架构和 SDK、以错误级别处理编译警告、打包并验证临时代码签名，随后从 ZIP 解压出来的包启动 AppKit 并验证状态项已创建。
 
+## 分段布局与进度
+
+布局按屏幕可用区域为左右两段分别留出应用菜单和状态项空间。每段保存逻辑起点，逻辑宽度只累加可见部分。按钮按完整宽度分配，连续控件使用同一个进度值分别绘制，指针位于分段间隙时保持上次进度，触控板横坐标直接映射到逻辑宽度。
+
+前台播放器检测仅在布局更新时遍历有限数量的无障碍节点，匹配可写的播放进度滑块。监听滑块值变化并合并刷新。普通指针拖动在松开时写入进度，Option 触控板输入提供位置预览。
+
 ## 后续阶段的验证边界
 
 - P1 使用 [AXUIElement](https://developer.apple.com/documentation/applicationservices/axuielement_h) 获取左侧应用菜单范围，结合 AppKit 屏幕几何检测菜单栏位置和刘海区域。右侧状态项边界必须有可信来源。边界不明确或菜单栏不可见时隐藏 [NSPanel](https://developer.apple.com/documentation/appkit/nspanel)。先验证五个固定按钮在不同前台应用、刘海屏及多屏环境下的布局。

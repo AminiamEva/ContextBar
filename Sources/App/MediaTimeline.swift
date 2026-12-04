@@ -8,6 +8,7 @@ final class MediaTimeline {
     private let lower: Double
     private let upper: Double
     private var observer: AXObserver?
+    private var progressNotificationPending = false
     var didChange: (() -> Void)?
 
     private static let players: Set<String> = [
@@ -98,6 +99,16 @@ final class MediaTimeline {
         return AXUIElementSetAttributeValue(element, kAXValueAttribute as CFString, value) == .success
     }
 
+    fileprivate func scheduleProgressUpdate() {
+        guard !progressNotificationPending else { return }
+        progressNotificationPending = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.125) { [weak self] in
+            guard let self else { return }
+            self.progressNotificationPending = false
+            self.didChange?()
+        }
+    }
+
     private static func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
         var result: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, name as CFString, &result) == .success else { return nil }
@@ -113,5 +124,5 @@ final class MediaTimeline {
 
 private let timelineObserverCallback: AXObserverCallback = { _, _, _, context in
     guard let context else { return }
-    Unmanaged<MediaTimeline>.fromOpaque(context).takeUnretainedValue().didChange?()
+    Unmanaged<MediaTimeline>.fromOpaque(context).takeUnretainedValue().scheduleProgressUpdate()
 }
