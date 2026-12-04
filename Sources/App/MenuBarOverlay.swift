@@ -504,7 +504,11 @@ final class MenuBarOverlay: NSObject {
             }
         ]
         showCompactButtons(controls)
-        for item in compactButtons.prefix(controls.count) { item.button?.performClick(nil) }
+        let buttons = compactButtons.prefix(controls.count).compactMap(\.button)
+        guard buttons.count == controls.count else { return false }
+        for button in buttons.sorted(by: { $0.tag < $1.tag }) {
+            button.performClick(nil)
+        }
         setOptionDown(true)
         setSelection(1, position: 0.75)
         guard let press = selectedAction() else { return false }
