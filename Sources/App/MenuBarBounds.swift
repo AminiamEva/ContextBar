@@ -1,0 +1,92 @@
+import AppKit
+import ApplicationServices
+
+enum MenuBarBounds {
+    static func appKitRect(_ quartzRect: CGRect, desktopTop: CGFloat) -> CGRect {
+        CGRect(
+            x: quartzRect.minX,
+            y: desktopTop - quartzRect.maxY,
+            width: quartzRect.width,
+            height: quartzRect.height
+        )
+    }
+
+    static func applicationRects(pid: pid_t, desktopTop: CGFloat) -> [CGRect]? {
+        let application = AXUIElementCreateApplication(pid)
+        _ = AXUIElementSetMessagingTimeout(application, 0.12)
+
+        var menuValue: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(application, kAXMenuBarAttribute as CFString, &menuValue) == .success,
+              let menuValue, CFGetTypeID(menuValue) == AXUIElementGetTypeID()
+        else { return nil }
+
+        let menu = unsafeDowncast(menuValue, to: AXUIElement.self)
+        var childrenValue: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(menu, kAXChildrenAttribute as CFString, &childrenValue) == .success,
+              let children = childrenValue as? [AXUIElement], !children.isEmpty, children.count <= 40
+        else { return nil }
+
+        var rectangles: [CGRect] = []
+        for child in children {
+            guard let rectangle = frame(of: child) else { return nil }
+            if !rectangle.isEmpty {
+                rectangles.append(appKitRect(rectangle, desktopTop: desktopTop))
+            }
+        }
+        return rectangles
+    }
+
+    static func statusRects(
+        anchorWindow: Int,
+        menuBar: CGRect,
+        desktopTop: CGFloat
+    ) -> [CGRect]? {
+        guard let windows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]],
+              let anchor = windows.first(where: { ($0[kCGWindowNumber as String] as? Int) == anchorWindow }),
+              let layer = anchor[kCGWindowLayer as String] as? Int,
+              layer == Int(CGWindowLevelForKey(.statusWindow))
+        else { return nil }
+
+        let matchingWindows = windows.filter { ($0[kCGWindowLayer as String] as? Int) == layer }
+        var rectangles: [CGRect] = []
+        var includesAnchor = false
+        for window in matchingWindows {
+            guard let bounds = window[kCGWindowBounds as String] as? [String: Any],
+                  let quartzRect = CGRect(dictionaryRepresentation: bounds as CFDictionary)
+            else { return nil }
+
+            let rectangle = appKitRect(quartzRect, desktopTop: desktopTop)
+            guard rectangle.intersects(menuBar) else { continue }
+            if (window[kCGWindowNumber as String] as? Int) == anchorWindow {
+                includesAnchor = true
+            }
+            rectangles.append(rectangle)
+        }
+
+        guard includesAnchor, rectangles.count > 1 else { return nil }
+        return rectangles
+    }
+
+    private static func frame(of element: AXUIElement) -> CGRect? {
+        var position = CGPoint.zero
+        var size = CGSize.zero
+        guard let positionValue = value(of: element, attribute: kAXPositionAttribute, type: .cgPoint),
+              let sizeValue = value(of: element, attribute: kAXSizeAttribute, type: .cgSize),
+              AXValueGetValue(positionValue, .cgPoint, &position),
+              AXValueGetValue(sizeValue, .cgSize, &size),
+              position.x.isFinite, position.y.isFinite,
+              size.width.isFinite, size.height.isFinite,
+              size.width >= 0, size.height >= 0
+        else { return nil }
+        return CGRect(origin: position, size: size)
+    }
+
+    private static func value(of element: AXUIElement, attribute: String, type: AXValueType) -> AXValue? {
+        var rawValue: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, attribute as CFString, &rawValue) == .success,
+              let rawValue, CFGetTypeID(rawValue) == AXValueGetTypeID()
+        else { return nil }
+        let value = unsafeDowncast(rawValue, to: AXValue.self)
+        return AXValueGetType(value) == type ? value : nil
+    }
+}
