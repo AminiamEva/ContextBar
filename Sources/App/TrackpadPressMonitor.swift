@@ -74,7 +74,7 @@ final class TrackpadPressMonitor {
 
             armed = false
             watchForLostRelease()
-            DispatchQueue.main.async(execute: action)
+            DispatchQueue.main.async { action() }
             return true
         case .leftMouseUp, .leftMouseDragged:
             let number = event.getIntegerValueField(.mouseEventNumber)

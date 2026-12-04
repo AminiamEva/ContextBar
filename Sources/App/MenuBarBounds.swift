@@ -45,11 +45,21 @@ enum MenuBarBounds {
     ) -> [CGRect]? {
         guard let windows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]],
               let anchor = windows.first(where: { ($0[kCGWindowNumber as String] as? Int) == anchorWindow }),
-              let layer = anchor[kCGWindowLayer as String] as? Int,
-              layer == Int(CGWindowLevelForKey(.statusWindow))
+              (anchor[kCGWindowOwnerPID as String] as? Int) == Int(getpid()),
+              let layer = anchor[kCGWindowLayer as String] as? Int
         else { return nil }
 
-        let matchingWindows = windows.filter { ($0[kCGWindowLayer as String] as? Int) == layer }
+        let matchingWindows: [[String: Any]]
+        if let id = CGWindowID(exactly: anchorWindow),
+           let inventory = StatusWindowInventory.windowIDs(), inventory.contains(id) {
+            matchingWindows = windows.filter { window in
+                let windowID = window[kCGWindowNumber as String] as? NSNumber
+                return windowID.map { inventory.contains($0.uint32Value) } ?? false
+            }
+        } else {
+            guard layer == Int(CGWindowLevelForKey(.statusWindow)) else { return nil }
+            matchingWindows = windows.filter { ($0[kCGWindowLayer as String] as? Int) == layer }
+        }
         var rectangles: [CGRect] = []
         var includesAnchor = false
         for window in matchingWindows {

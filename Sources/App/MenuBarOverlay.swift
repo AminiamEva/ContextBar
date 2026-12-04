@@ -284,8 +284,8 @@ final class MenuBarOverlay: NSObject {
 
         let context = BarActions.context(for: frontmost)
         let pinned = Array((pinnedActions?() ?? []).prefix(2))
-        let available = Array(context.prefix(3)) + pinned + BarActions.system() + Array(context.dropFirst(3))
-        for count in stride(from: min(5, available.count), through: 1, by: -1) {
+        let available = Array(context.prefix(2)) + pinned + BarActions.system() + Array(context.dropFirst(2))
+        for count in stride(from: min(7, available.count), through: 1, by: -1) {
             if let layout = MenuBarGeometry.buttons(in: spans, count: count) {
                 displayedActions = Array(available.prefix(count))
                 show(layout, progress: nil)

@@ -24,6 +24,12 @@ final class MenuBarGeometryTests: XCTestCase {
         XCTAssertGreaterThan(layout.slices[1].frame.minX, notch.maxX)
     }
 
+    func testCompressesButtonsToUseNarrowerSide() throws {
+        let rightStatus = CGRect(x: -336, y: 700, width: 32, height: 24)
+        let layout = try XCTUnwrap(MenuBarGeometry.buttons(in: spans(notch: notch, status: [rightStatus]), count: 4))
+        XCTAssertEqual(layout.slices.map(\.frame.width), [72, 24])
+    }
+
     func testTimelineJoinsAtSameLogicalPositionAndSkipsNotch() throws {
         let layout = try XCTUnwrap(MenuBarGeometry.timeline(in: spans(notch: notch)))
         let left = layout.slices[0].frame

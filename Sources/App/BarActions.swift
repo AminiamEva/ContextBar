@@ -17,6 +17,12 @@ enum BarActions {
                 BarAction(id: "volume-up", symbol: "speaker.wave.3", title: "Volume Up") { AudioControls.adjust(by: 0.0625) }
             ]
         }
+        if BuiltInBrightness.level != nil {
+            actions += [
+                BarAction(id: "brightness-down", symbol: "sun.min", title: "Brightness Down") { BuiltInBrightness.adjust(by: -0.0625) },
+                BarAction(id: "brightness-up", symbol: "sun.max", title: "Brightness Up") { BuiltInBrightness.adjust(by: 0.0625) }
+            ]
+        }
         if let muted = AudioControls.isMuted {
             actions.append(BarAction(id: "mute", symbol: muted ? "speaker.wave.2" : "speaker.slash",
                                      title: muted ? "Unmute" : "Mute") { AudioControls.toggleMute() })

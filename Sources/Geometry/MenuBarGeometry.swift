@@ -48,9 +48,13 @@ public enum MenuBarGeometry {
 
     public static func buttons(in spans: [CGRect], count: Int) -> StripLayout? {
         guard count > 0 else { return nil }
-        guard let width = stride(from: 30, through: 22, by: -1).first(where: { width in
+        let widths = stride(from: 30, through: 22, by: -1).filter { width in
             spans.reduce(0) { total, span in total + Int(span.width) / width } >= count
-        }) else { return nil }
+        }
+        let splitWidth = spans.count == 2 && count > 1
+            ? widths.first(where: { width in spans.allSatisfy { $0.width >= CGFloat(width) } })
+            : nil
+        guard let width = splitWidth ?? widths.first else { return nil }
 
         if spans.count == 2, count > 1 {
             let left = spans[0], right = spans[1]
