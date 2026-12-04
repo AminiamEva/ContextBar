@@ -10,6 +10,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     private let pinned = PinnedApplications()
     private let modifierMonitor = ModifierMonitor()
     private let touchBackend = MultitouchBackend()
+    private let confirmShortcut = ConfirmShortcut()
+    private var touchConfirmation = TouchConfirmation()
     private var startupPanel: StartupPanel?
     private var dynamicMenuItems: [NSMenuItem] = []
     private var menuActions: [BarAction] = []
@@ -61,6 +63,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
             overlay = MenuBarOverlay(anchor: button)
             overlay?.actionInvoked = { [weak self] action in self?.perform(action) }
+            overlay?.layoutDidInvalidate = { [weak self] in self?.cancelTrackpadSelection() }
+            confirmShortcut.perform = { [weak self] in self?.confirmTrackpadSelection() }
             overlay?.pinnedActions = { [weak self] in self?.pinned.actions() ?? [] }
             overlay?.enabled = !UserDefaults.standard.bool(forKey: hideInlineKey)
             pinned.didChange = { [weak self] in self?.overlay?.invalidate() }
@@ -286,6 +290,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
                                             continuous: overlay.usesContinuousInput) { [weak self] index, position in
                 guard let self, self.modifierMonitor.optionDown else { return }
                 self.overlay?.setSelection(index, position: position)
+                self.touchConfirmation.updateContact(present: position != nil)
+                if self.touchConfirmation.isReady {
+                    if self.confirmShortcut.arm() {
+                        self.trackpadStatus = "Press Return while holding Option to confirm."
+                    } else {
+                        self.trackpadStatus = "Option–Return is unavailable. Click the menu bar control to confirm."
+                    }
+                } else {
+                    self.confirmShortcut.disarm()
+                }
+                self.updateStartupPanel()
             }
             switch result {
             case .listening:
@@ -298,9 +313,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
                 trackpadStatus = "The built-in trackpad listener could not start."
             }
         } else {
-            touchBackend.stop()
-            trackpadStatus = down ? "Use the ContextBar menu when there is no inline strip." : ""
+            cancelTrackpadSelection()
+            trackpadStatus = down ? "Use the ContextBar menu when there is no visible strip." : ""
         }
+        updateStartupPanel()
+    }
+
+    private func cancelTrackpadSelection() {
+        confirmShortcut.disarm()
+        touchConfirmation.updateContact(present: false)
+        touchBackend.stop()
+    }
+
+    private func confirmTrackpadSelection() {
+        guard modifierMonitor.optionDown, touchConfirmation.confirm() else { return }
+        confirmShortcut.disarm()
+        overlay?.confirmTouchSelection()
+        trackpadStatus = "Lift your finger to make another selection."
         updateStartupPanel()
     }
 

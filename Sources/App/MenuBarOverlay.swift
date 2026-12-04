@@ -6,6 +6,8 @@ import Geometry
 final class MenuBarOverlay: NSObject {
     private let anchor: NSStatusBarButton
     private var panels: [NSPanel] = []
+    private var compactItem: NSStatusItem?
+    private var compactView: StripSegmentView?
     private var segments: [StripSegmentView] = []
     private var timeline: MediaTimeline?
     private var focusObserver: FocusObserver?
@@ -35,6 +37,7 @@ final class MenuBarOverlay: NSObject {
     private var displayedActions: [BarAction] = []
 
     var trackpadControlCount: Int { timelineEnabled ? 1 : displayedActions.count }
+    var layoutDidInvalidate: (() -> Void)?
     var actionInvoked: ((BarAction) -> Void)?
     var pinnedActions: (() -> [BarAction])?
     var enabled = true {
@@ -109,6 +112,17 @@ final class MenuBarOverlay: NSObject {
         }
     }
 
+    func confirmTouchSelection() {
+        guard optionDown else { return }
+        if timelineEnabled, let fraction = touchProgress {
+            commitProgress(fraction)
+            touchProgress = nil
+            refreshProgress()
+        } else if let selection, displayedActions.indices.contains(selection) {
+            actionInvoked?(displayedActions[selection])
+        }
+    }
+
     private func refreshSelection() {
         segments.forEach { $0.setSelection(selection, optionDown: optionDown) }
     }
@@ -120,7 +134,10 @@ final class MenuBarOverlay: NSObject {
     }
 
     private func hideStrip() {
+        layoutDidInvalidate?()
         panels.forEach { $0.orderOut(nil) }
+        compactItem?.isVisible = false
+        selection = nil
         timeline = nil
         displayedActions.removeAll(keepingCapacity: true)
         timelineEnabled = false
@@ -170,12 +187,16 @@ final class MenuBarOverlay: NSObject {
             statusMessage = "Inline controls are hidden. Actions are available in the ContextBar menu."
             return
         }
+        let frontmost = NSWorkspace.shared.frontmostApplication
+        var usingInline = false
+        defer {
+            if !usingInline { showCompact(for: frontmost) }
+        }
         guard AXIsProcessTrusted() else {
             focusObserver = nil
-            statusMessage = "Open Accessibility Settings and enable ContextBar so it can find space in the menu bar."
             return
         }
-        guard let frontmost = NSWorkspace.shared.frontmostApplication,
+        guard let frontmost,
               let anchorWindow = anchor.window, anchorWindow.occlusionState.contains(.visible),
               let screen = anchorWindow.screen, let desktopTop = NSScreen.screens.first?.frame.maxY
         else {
@@ -229,18 +250,14 @@ final class MenuBarOverlay: NSObject {
         if let layout = MenuBarGeometry.timeline(in: spans) {
             if previewTimeline {
                 show(layout, progress: previewProgress)
+                usingInline = true
                 statusMessage = "Timeline preview. Drag it or hold Option and slide along the top of the trackpad."
                 return
             }
             if let player = MediaTimeline.find(in: frontmost), let progress = player.progress {
-                timeline = player
-                player.didChange = { [weak self, weak player] in
-                    guard let self, let player, self.timeline === player, let progress = player.progress
-                    else { return }
-                    self.committedProgress = progress
-                    self.refreshProgress()
-                }
+                observeTimeline(player)
                 show(layout, progress: progress)
+                usingInline = true
                 statusMessage = "Playback timeline. Drag it to seek."
                 return
             }
@@ -253,12 +270,89 @@ final class MenuBarOverlay: NSObject {
             if let layout = MenuBarGeometry.buttons(in: spans, count: count) {
                 displayedActions = Array(available.prefix(count))
                 show(layout, progress: nil)
+                usingInline = true
                 statusMessage = previewTimeline ? "There is not enough room for a timeline."
                     : "Click a menu bar control, or open the ContextBar menu for more actions."
                 return
             }
         }
         statusMessage = "There is not enough room for inline controls. Open the ContextBar menu for actions."
+    }
+
+    private func observeTimeline(_ player: MediaTimeline) {
+        timeline = player
+        player.didChange = { [weak self, weak player] in
+            guard let self, let player, self.timeline === player, let progress = player.progress
+            else { return }
+            self.committedProgress = progress
+            self.refreshProgress()
+        }
+    }
+
+    private func showCompact(for app: NSRunningApplication?) {
+        let height = NSStatusBar.system.thickness
+        let rect = CGRect(x: 0, y: 0, width: 104, height: height)
+        if let layout = MenuBarGeometry.timeline(in: [rect]) {
+            if previewTimeline {
+                showCompact(layout, progress: previewProgress)
+                statusMessage = "Timeline preview is in the compact menu bar strip."
+                return
+            }
+            if AXIsProcessTrusted(), let app, let player = MediaTimeline.find(in: app), let progress = player.progress {
+                observeTimeline(player)
+                showCompact(layout, progress: progress)
+                statusMessage = "Playback timeline is in the compact menu bar strip."
+                return
+            }
+        }
+
+        let pinned = Array((pinnedActions?() ?? []).prefix(1))
+        let actions = Array((BarActions.context(for: app).prefix(2) + pinned + BarActions.system()).prefix(3))
+        guard let layout = MenuBarGeometry.buttons(in: [rect], count: actions.count) else { return }
+        displayedActions = actions
+        showCompact(layout, progress: nil)
+        statusMessage = "Compact controls are next to the ContextBar icon. Enable Accessibility for contextual controls and split layout."
+        if AXIsProcessTrusted() {
+            statusMessage = "Controls are in the compact menu bar strip because the inline area could not be verified."
+        }
+    }
+
+    private func showCompact(_ layout: StripLayout, progress: CGFloat?) {
+        guard let slice = layout.slices.first else { return }
+        let item: NSStatusItem
+        if let compactItem {
+            item = compactItem
+        } else {
+            item = NSStatusBar.system.statusItem(withLength: layout.logicalWidth)
+            compactItem = item
+        }
+        item.length = layout.logicalWidth
+        item.isVisible = true
+        guard let button = item.button else { return }
+        timelineEnabled = progress != nil
+        if let progress { committedProgress = progress }
+
+        compactView?.removeFromSuperview()
+        let view = StripSegmentView(slice: slice, logicalWidth: layout.logicalWidth,
+                                    firstControl: 0, controls: progress == nil ? displayedActions : [],
+                                    progress: progress)
+        let version = layoutVersion
+        view.actionInvoked = { [weak self] action in
+            guard let self, self.layoutVersion == version else { return }
+            self.actionInvoked?(action)
+        }
+        view.pointerMoved = { [weak self, weak view] screenX, commit in
+            guard let self, self.layoutVersion == version, let view, let window = view.window else { return }
+            let origin = window.convertPoint(toScreen: view.convert(.zero, to: nil))
+            let x = screenX - origin.x + slice.frame.minX
+            self.movePointer(in: layout, x: x, commit: commit)
+        }
+        view.frame = CGRect(origin: .zero, size: CGSize(width: layout.logicalWidth, height: slice.frame.height))
+        view.autoresizingMask = [.height]
+        button.addSubview(view)
+        compactView = view
+        segments = [view]
+        refreshSelection()
     }
 
     private func makePanel() -> NSPanel {
@@ -320,16 +414,18 @@ final class MenuBarOverlay: NSObject {
         }
 
         if commit {
-            if let fraction = pointerProgress {
-                if previewTimeline {
-                    previewProgress = fraction
-                    committedProgress = fraction
-                } else if timeline?.seek(to: fraction) == true {
-                    committedProgress = fraction
-                }
-            }
+            if let fraction = pointerProgress { commitProgress(fraction) }
             pointerProgress = nil
         }
         refreshProgress()
+    }
+
+    private func commitProgress(_ fraction: CGFloat) {
+        if previewTimeline {
+            previewProgress = fraction
+            committedProgress = fraction
+        } else if timeline?.seek(to: fraction) == true {
+            committedProgress = fraction
+        }
     }
 }
