@@ -2,10 +2,11 @@ import AppKit
 
 final class StartupPanel: NSPanel {
     private let status = NSTextField(wrappingLabelWithString: "")
-    private let permissionButton = NSButton(title: "打开辅助功能设置", target: nil, action: nil)
+    private let accessibilityButton = NSButton(title: "Allow Accessibility…", target: nil, action: nil)
+    private let inputMonitoringButton = NSButton(title: "Allow Input Monitoring…", target: nil, action: nil)
 
-    init(target: AnyObject, permissionAction: Selector, refreshAction: Selector) {
-        super.init(contentRect: NSRect(x: 0, y: 0, width: 440, height: 200),
+    init(target: AnyObject, accessibilityAction: Selector, inputMonitoringAction: Selector, refreshAction: Selector) {
+        super.init(contentRect: NSRect(x: 0, y: 0, width: 500, height: 220),
                    styleMask: [.titled, .closable, .nonactivatingPanel],
                    backing: .buffered, defer: false)
 
@@ -14,19 +15,19 @@ final class StartupPanel: NSPanel {
         isFloatingPanel = true
         hidesOnDeactivate = false
 
-        let heading = NSTextField(labelWithString: "ContextBar 已启动")
+        let heading = NSTextField(labelWithString: "ContextBar Status")
         heading.font = .systemFont(ofSize: 19, weight: .semibold)
-        let stage = NSTextField(labelWithString: "P3 触控板高亮测试")
-        stage.textColor = .secondaryLabelColor
 
-        permissionButton.target = target
-        permissionButton.action = permissionAction
-        let refresh = NSButton(title: "重新检测", target: target, action: refreshAction)
-        let buttons = NSStackView(views: [permissionButton, refresh])
+        accessibilityButton.target = target
+        accessibilityButton.action = accessibilityAction
+        inputMonitoringButton.target = target
+        inputMonitoringButton.action = inputMonitoringAction
+        let refresh = NSButton(title: "Refresh", target: target, action: refreshAction)
+        let buttons = NSStackView(views: [accessibilityButton, inputMonitoringButton, refresh])
         buttons.orientation = .horizontal
         buttons.spacing = 8
 
-        let stack = NSStackView(views: [heading, stage, status, buttons])
+        let stack = NSStackView(views: [heading, status, buttons])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 10
@@ -45,8 +46,9 @@ final class StartupPanel: NSPanel {
         center()
     }
 
-    func showStatus(_ message: String, canRequestPermission: Bool) {
+    func showStatus(_ message: String, needsAccessibility: Bool, canRequestInputMonitoring: Bool) {
         status.stringValue = message
-        permissionButton.isHidden = !canRequestPermission
+        accessibilityButton.isHidden = !needsAccessibility
+        inputMonitoringButton.isHidden = !canRequestInputMonitoring
     }
 }

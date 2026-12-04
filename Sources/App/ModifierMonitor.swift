@@ -1,13 +1,38 @@
 import AppKit
 import ApplicationServices
+import CoreGraphics
+import TrackpadInput
 
 final class ModifierMonitor: NSObject {
-    private var globalMonitor: Any?
-    private var localMonitor: Any?
+    private var tap: CFMachPort?
+    private var runLoopSource: CFRunLoopSource?
+    private var tapGeneration = 0
     private var sessionActive = true
     private var sleeping = false
-    private(set) var optionDown = false
+    private var receivedOptionEvent = false
+    private var state = OptionActivation()
     var optionDidChange: ((Bool) -> Void)?
+    var statusDidChange: (() -> Void)?
+
+    var optionDown: Bool { state.isActive }
+
+    var canRequestInputMonitoring: Bool {
+        !receivedOptionEvent && !CGPreflightListenEventAccess()
+    }
+
+    var statusMessage: String {
+        guard sessionActive, !sleeping else { return "Option listener paused." }
+        if receivedOptionEvent, tap != nil {
+            return optionDown ? "Option is held." : "Option listener is receiving input."
+        }
+        if canRequestInputMonitoring {
+            return "Option events may require Input Monitoring. Allow it if the menu bar icon does not respond."
+        }
+        if tap != nil {
+            return "Option listener is ready. Press either Option key to test it."
+        }
+        return "The Option listener could not start. Quit and reopen ContextBar after granting Input Monitoring."
+    }
 
     override init() {
         super.init()
@@ -20,74 +45,116 @@ final class ModifierMonitor: NSObject {
         notifications.addObserver(self, selector: #selector(didWake(_:)), name: NSWorkspace.didWakeNotification, object: nil)
     }
 
-    deinit {
-        if let globalMonitor { NSEvent.removeMonitor(globalMonitor) }
-        if let localMonitor { NSEvent.removeMonitor(localMonitor) }
-    }
+    deinit { detach() }
 
     func refreshPermission() {
-        guard sessionActive, !sleeping, AXIsProcessTrusted() else {
-            if let globalMonitor { NSEvent.removeMonitor(globalMonitor) }
-            if let localMonitor { NSEvent.removeMonitor(localMonitor) }
-            globalMonitor = nil
-            localMonitor = nil
-            setOption(false)
-            return
+        resetActivation()
+        detach()
+        receivedOptionEvent = false
+        if sessionActive, !sleeping,
+           CGPreflightListenEventAccess() || AXIsProcessTrusted() {
+            attach()
         }
+        statusDidChange?()
+    }
 
-        if globalMonitor == nil {
-            globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
-                self?.receive(event)
-            }
+    func requestInputMonitoring() {
+        _ = CGRequestListenEventAccess()
+        refreshPermission()
+    }
+
+    private func attach() {
+        let mask = CGEventMask(1) << CGEventType.flagsChanged.rawValue
+        let context = Unmanaged.passUnretained(self).toOpaque()
+        guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .tailAppendEventTap,
+                                          options: .listenOnly, eventsOfInterest: mask,
+                                          callback: modifierCallback, userInfo: context),
+              let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
+        else { return }
+        self.tap = tap
+        runLoopSource = source
+        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+        CGEvent.tapEnable(tap: tap, enable: true)
+    }
+
+    private func detach() {
+        tapGeneration += 1
+        if let runLoopSource {
+            CFRunLoopRemoveSource(CFRunLoopGetMain(), runLoopSource, .commonModes)
         }
-        if localMonitor == nil {
-            localMonitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
-                self?.receive(event)
-                return event
+        if let tap {
+            CFMachPortInvalidate(tap)
+        }
+        runLoopSource = nil
+        tap = nil
+    }
+
+    fileprivate func handle(_ type: CGEventType, flags: CGEventFlags) {
+        let generation = tapGeneration
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.tapGeneration == generation else { return }
+            switch type {
+            case .tapDisabledByTimeout, .tapDisabledByUserInput:
+                self.refreshPermission()
+            case .flagsChanged:
+                self.receive(optionHeld: flags.contains(.maskAlternate))
+            default:
+                break
             }
         }
     }
 
-    private func receive(_ event: NSEvent) {
-        guard sessionActive, !sleeping, AXIsProcessTrusted() else {
-            setOption(false)
-            return
+    private func receive(optionHeld: Bool) {
+        if optionHeld, !receivedOptionEvent {
+            receivedOptionEvent = true
+            statusDidChange?()
         }
-        if !event.modifierFlags.contains(.option) {
-            setOption(false)
-        } else if event.keyCode == 58 || event.keyCode == 61 {
-            setOption(true)
+        if let changed = state.observe(optionHeld: optionHeld) {
+            optionDidChange?(changed)
         }
     }
 
-    private func setOption(_ down: Bool) {
-        guard optionDown != down else { return }
-        optionDown = down
-        optionDidChange?(down)
+    private func resetActivation() {
+        let held = CGEventSource.flagsState(.combinedSessionState).contains(.maskAlternate)
+        if let changed = state.reset(optionHeld: held) {
+            optionDidChange?(changed)
+        }
     }
 
     @objc private func reset(_ notification: Notification) {
-        setOption(false)
+        resetActivation()
+        if let tap, CGEvent.tapIsEnabled(tap: tap),
+           CGPreflightListenEventAccess() || AXIsProcessTrusted() {
+            return
+        }
         refreshPermission()
     }
 
     @objc private func sessionResigned(_ notification: Notification) {
         sessionActive = false
-        reset(notification)
+        refreshPermission()
     }
 
     @objc private func sessionBecameActive(_ notification: Notification) {
         sessionActive = true
-        reset(notification)
+        refreshPermission()
     }
 
     @objc private func willSleep(_ notification: Notification) {
         sleeping = true
-        reset(notification)
+        refreshPermission()
     }
 
     @objc private func didWake(_ notification: Notification) {
         sleeping = false
-        reset(notification)
+        refreshPermission()
     }
+}
+
+private let modifierCallback: CGEventTapCallBack = { _, type, event, context in
+    if let context {
+        let monitor = Unmanaged<ModifierMonitor>.fromOpaque(context).takeUnretainedValue()
+        monitor.handle(type, flags: type == .flagsChanged ? event.flags : [])
+    }
+    return Unmanaged.passUnretained(event)
 }

@@ -14,7 +14,7 @@ final class MenuBarOverlay: NSObject {
     private var selection: Int?
     private var layoutVisible = false
     var statusDidChange: ((String) -> Void)?
-    private(set) var statusMessage = "正在检测菜单栏…" {
+    private(set) var statusMessage = "Checking the menu bar…" {
         didSet {
             if oldValue != statusMessage {
                 statusDidChange?(statusMessage)
@@ -65,7 +65,7 @@ final class MenuBarOverlay: NSObject {
         layoutVisible = false
         refreshTimer?.invalidate()
         guard sessionActive, !sleeping else {
-            statusMessage = "当前会话已暂停。"
+            statusMessage = "Menu bar display paused."
             return
         }
         refreshTimer = Timer.scheduledTimer(timeInterval: 0.15, target: self,
@@ -99,7 +99,7 @@ final class MenuBarOverlay: NSObject {
     }
 
     private func reportVisibleLayout() {
-        statusMessage = optionDown ? "菜单栏已显示。Option 已激活。" : "菜单栏已显示。按住 Option 激活，松开即恢复。"
+        statusMessage = "The menu bar strip is visible."
     }
 
     @objc private func environmentChanged(_ notification: Notification) {
@@ -130,14 +130,14 @@ final class MenuBarOverlay: NSObject {
         refreshTimer = nil
         guard sessionActive, !sleeping else { return }
         guard AXIsProcessTrusted() else {
-            statusMessage = "尚未授权。请打开辅助功能设置，启用 ContextBar 后重新检测。"
+            statusMessage = "Allow Accessibility so ContextBar can find space in the menu bar, then click Refresh."
             return
         }
         guard let frontmost = NSWorkspace.shared.frontmostApplication,
               let anchorWindow = anchor.window, anchorWindow.occlusionState.contains(.visible),
               let screen = anchorWindow.screen, let desktopTop = NSScreen.screens.first?.frame.maxY
         else {
-            statusMessage = "系统状态项当前不可见。请显示菜单栏后重新检测。"
+            statusMessage = "Show the system menu bar, then click Refresh."
             return
         }
 
@@ -146,7 +146,7 @@ final class MenuBarOverlay: NSObject {
         guard barHeight >= NSStatusBar.system.thickness - 2, barHeight <= nominalHeight + 2,
               barHeight > 0
         else {
-            statusMessage = "系统菜单栏当前不可用或高度无法确认。"
+            statusMessage = "The system menu bar is hidden or its bounds could not be confirmed."
             return
         }
 
@@ -155,13 +155,13 @@ final class MenuBarOverlay: NSObject {
         guard let menus = MenuBarBounds.applicationRects(pid: frontmost.processIdentifier, desktopTop: desktopTop),
               menus.contains(where: { $0.intersects(bar) })
         else {
-            statusMessage = "读不到前台应用菜单边界。请切换到 Finder 后重新检测。"
+            statusMessage = "The active app menu bounds could not be read. Switch to Finder and click Refresh."
             return
         }
         guard let items = MenuBarBounds.statusRects(anchorWindow: anchorWindow.windowNumber,
                                                     menuBar: bar, desktopTop: desktopTop)
         else {
-            statusMessage = "无法确认右侧系统状态项边界。"
+            statusMessage = "The system status item bounds could not be confirmed."
             return
         }
 
@@ -170,7 +170,7 @@ final class MenuBarOverlay: NSObject {
             guard let left = screen.auxiliaryTopLeftArea, let right = screen.auxiliaryTopRightArea,
                   right.minX > left.maxX
             else {
-                statusMessage = "无法确认刘海区域边界。"
+                statusMessage = "The display cutout bounds could not be confirmed."
                 return
             }
             cutout = CGRect(x: left.maxX, y: bar.minY,
@@ -181,7 +181,7 @@ final class MenuBarOverlay: NSObject {
                                                        excluding: cutout, preferredWidth: 150,
                                                        minimumWidth: 110)
         else {
-            statusMessage = "系统菜单栏剩余的安全空间不足。"
+            statusMessage = "There is not enough room in the menu bar for the strip."
             return
         }
 

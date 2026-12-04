@@ -26,9 +26,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             button.toolTip = "ContextBar"
 
             let menu = NSMenu()
-            let status = menu.addItem(withTitle: "运行状态…", action: #selector(showStartupPanel), keyEquivalent: "")
+            let status = menu.addItem(withTitle: "Status…", action: #selector(showStartupPanel), keyEquivalent: "")
             status.target = self
-            let range = menu.addItem(withTitle: "触控板顶部区域", action: nil, keyEquivalent: "")
+            let range = menu.addItem(withTitle: "Trackpad Top Edge", action: nil, keyEquivalent: "")
             let percentages = NSMenu()
             for percentage in 10...12 {
                 let item = percentages.addItem(withTitle: "\(percentage)%", action: #selector(setTopPercentage(_:)), keyEquivalent: "")
@@ -38,13 +38,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             range.submenu = percentages
             menu.addItem(.separator())
-            menu.addItem(withTitle: "退出 ContextBar", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+            menu.addItem(withTitle: "Quit ContextBar", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
             statusItem.menu = menu
 
             overlay = MenuBarOverlay(anchor: button)
             modifierMonitor.optionDidChange = { [weak self] down in
                 self?.optionChanged(down)
             }
+            modifierMonitor.statusDidChange = { [weak self] in self?.updateStartupPanel() }
             modifierMonitor.refreshPermission()
             overlay?.statusDidChange = { [weak self] _ in
                 self?.updateStartupPanel()
@@ -70,7 +71,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func showStartupPanel() {
         let panel = startupPanel ?? StartupPanel(target: self,
-                                                 permissionAction: #selector(requestAccessibility),
+                                                 accessibilityAction: #selector(requestAccessibility),
+                                                 inputMonitoringAction: #selector(requestInputMonitoring),
                                                  refreshAction: #selector(refresh))
         startupPanel = panel
         panel.orderFrontRegardless()
@@ -79,10 +81,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func updateStartupPanel() {
-        let message = overlay?.statusMessage ?? "系统未能创建菜单栏状态项。请退出 ContextBar 后重新打开。"
+        let message = overlay?.statusMessage ?? "The menu bar icon could not be created. Quit and reopen ContextBar."
         guard let startupPanel, startupPanel.isVisible else { return }
-        let detail = modifierMonitor.optionDown ? "\n" + trackpadStatus : ""
-        startupPanel.showStatus(message + detail, canRequestPermission: overlay != nil && !AXIsProcessTrusted())
+        var lines = [modifierMonitor.statusMessage, message]
+        if modifierMonitor.optionDown, !trackpadStatus.isEmpty {
+            lines.append(trackpadStatus)
+        }
+        startupPanel.showStatus(lines.joined(separator: "\n\n"),
+                                needsAccessibility: overlay != nil && !AXIsProcessTrusted(),
+                                canRequestInputMonitoring: overlay != nil && modifierMonitor.canRequestInputMonitoring)
     }
 
     private var topPercentage: Int {
@@ -102,22 +109,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if down {
             let result = touchBackend.start(topFraction: Float(topPercentage) / 100,
                                             controlCount: MenuBarOverlay.controls.count) { [weak self] index in
-                guard let self, self.modifierMonitor.optionDown,
-                      AXIsProcessTrusted(), NSEvent.modifierFlags.contains(.option)
-                else { return }
+                guard let self, self.modifierMonitor.optionDown else { return }
                 self.selection = index
                 self.overlay?.setSelection(index)
                 self.updateStatusItem()
             }
             switch result {
             case .listening:
-                trackpadStatus = "Option 已按下。请用单指触摸内置触控板顶部。"
+                trackpadStatus = "Touch the top edge of the built-in trackpad with one finger."
             case .frameworkUnavailable:
-                trackpadStatus = "Option 已按下。当前系统的触控板接口不可用。"
+                trackpadStatus = "The trackpad interface is unavailable on this system."
             case .builtInTrackpadUnavailable:
-                trackpadStatus = "Option 已按下。未识别到内置触控板。"
+                trackpadStatus = "No built-in trackpad was found."
             case .couldNotStart:
-                trackpadStatus = "Option 已按下。内置触控板监听启动失败。"
+                trackpadStatus = "The built-in trackpad listener could not start."
             }
         } else {
             touchBackend.stop()
@@ -128,7 +133,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func updateStatusItem() {
         var symbol = modifierMonitor.optionDown ? "option" : "slider.horizontal.3"
-        var label = modifierMonitor.optionDown ? "ContextBar Option 已激活" : "ContextBar"
+        var label = modifierMonitor.optionDown ? "ContextBar: Option held" : "ContextBar"
         if let selection {
             (symbol, label) = MenuBarOverlay.controls[selection]
         }
@@ -144,6 +149,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             _ = AXIsProcessTrustedWithOptions(prompt)
         }
         overlay?.invalidate()
+    }
+
+    @objc private func requestInputMonitoring() {
+        modifierMonitor.requestInputMonitoring()
     }
 
     @objc private func refresh() {
