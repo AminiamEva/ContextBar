@@ -51,7 +51,7 @@ enum BarActions {
             guard let target = targets[command.id]?.first else { return nil }
             return BarAction(id: command.id, symbol: command.symbol, title: target.title) {
                 guard canAct(on: pid) else { return false }
-                if (attribute(target.element, kAXEnabledAttribute) as? Bool) == true {
+                if targetIsCurrent(target, command: command, pid: pid) {
                     switch AXUIElementPerformAction(target.element, kAXPressAction as CFString) {
                     case .success: return true
                     case .invalidUIElement, .actionUnsupported: break
@@ -74,6 +74,23 @@ enum BarActions {
     private struct Target {
         let element: AXUIElement
         let title: String
+        let window: AXUIElement?
+    }
+
+    private static func targetIsCurrent(_ target: Target, command: Command, pid: pid_t) -> Bool {
+        guard (attribute(target.element, kAXEnabledAttribute) as? Bool) == true else { return false }
+        if let window = target.window {
+            let root = AXUIElementCreateApplication(pid)
+            _ = AXUIElementSetMessagingTimeout(root, 0.05)
+            guard let focused = elementAttribute(root, kAXFocusedWindowAttribute), CFEqual(window, focused)
+            else { return false }
+        }
+        let fields = target.window == nil ? [kAXTitleAttribute]
+            : [kAXTitleAttribute, kAXDescriptionAttribute, kAXHelpAttribute]
+        return fields.contains { field in
+            guard let title = attribute(target.element, field) as? String else { return false }
+            return command.matches(normalized(title))
+        }
     }
 
     private static func discover(in pid: pid_t, only command: Command? = nil) -> [String: [Target]] {
@@ -82,7 +99,8 @@ enum BarActions {
         let scope = command.map { [$0] } ?? commands
         var targets: [String: [Target]] = [:]
 
-        func collect(_ item: AXUIElement, fromToolbar: Bool) {
+        func collect(_ item: AXUIElement, window: AXUIElement?) {
+            let fromToolbar = window != nil
             let attributes = fromToolbar
                 ? [kAXRoleAttribute, kAXEnabledAttribute, kAXTitleAttribute, kAXDescriptionAttribute, kAXHelpAttribute]
                 : [kAXRoleAttribute, kAXEnabledAttribute, kAXTitleAttribute]
@@ -97,7 +115,7 @@ enum BarActions {
                     (!fromToolbar || $0.canUseToolbar) && $0.matches(normalized(title))
                 }), targets[match.id, default: []].count < 2,
                 actions(of: item).contains(kAXPressAction) else { continue }
-                targets[match.id, default: []].append(Target(element: item, title: title))
+                targets[match.id, default: []].append(Target(element: item, title: title, window: window))
                 break
             }
         }
@@ -118,7 +136,7 @@ enum BarActions {
             while index < pending.count, index < 48, ProcessInfo.processInfo.systemUptime < deadline {
                 let item = pending[index]
                 index += 1
-                collect(item, fromToolbar: true)
+                collect(item, window: window)
                 if let role = attribute(item, kAXRoleAttribute) as? String,
                    role == kAXGroupRole || role == kAXToolbarRole, pending.count < 48 {
                     pending.append(contentsOf: children(of: item, limit: min(12, 48 - pending.count)))
@@ -133,7 +151,7 @@ enum BarActions {
             for menu in children(of: barItem, limit: 2) {
                 for item in children(of: menu, limit: 48) {
                     guard ProcessInfo.processInfo.systemUptime < deadline else { return targets }
-                    collect(item, fromToolbar: false)
+                    collect(item, window: nil)
                 }
             }
         }
@@ -174,7 +192,7 @@ enum BarActions {
 
         var canUseToolbar: Bool {
             ["back", "forward", "reload", "stop-loading", "new-tab", "play", "pause",
-             "next-track", "previous-track"].contains(id)
+             "play-pause", "next-track", "previous-track"].contains(id)
         }
 
         func matches(_ title: String) -> Bool {
@@ -191,6 +209,7 @@ enum BarActions {
         Command(id: "stop-loading", symbol: "xmark", names: ["stop loading", "stop loading this page", "停止载入"]),
         Command(id: "play", symbol: "play", names: ["play", "播放"]),
         Command(id: "pause", symbol: "pause", names: ["pause", "暂停"]),
+        Command(id: "play-pause", symbol: "playpause", names: ["play/pause", "play / pause", "播放/暂停"]),
         Command(id: "next-track", symbol: "forward.end", names: ["next track", "next song", "skip to next track", "下一首"]),
         Command(id: "previous-track", symbol: "backward.end", names: ["previous track", "previous song", "skip to previous track", "上一首"]),
         Command(id: "new-tab", symbol: "plus.square.on.square", names: ["new tab", "open a new tab", "新建标签页", "新建标签"]),

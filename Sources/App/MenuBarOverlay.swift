@@ -379,9 +379,12 @@ final class MenuBarOverlay: NSObject {
         let context = showsSystemControls ? [] : BarActions.context(for: frontmost)
         let pinned: [BarAction] = showsSystemControls ? [] : Array((pinnedActions?() ?? []).prefix(2))
         let system = BarActions.system()
-        let available = Array(context.prefix(3)) + Array(pinned.prefix(1))
-            + Array(system.prefix(2)) + Array(context.dropFirst(3))
-            + Array(pinned.dropFirst()) + Array(system.dropFirst(2))
+        var available = Array(context.prefix(3))
+        available.append(contentsOf: pinned.prefix(1))
+        available.append(contentsOf: system.prefix(2))
+        available.append(contentsOf: context.dropFirst(3))
+        available.append(contentsOf: pinned.dropFirst())
+        available.append(contentsOf: system.dropFirst(2))
         for count in stride(from: min(7, available.count), through: 1, by: -1) {
             if let layout = MenuBarGeometry.buttons(in: spans, count: count) {
                 displayedActions = Array(available.prefix(count))
@@ -473,10 +476,12 @@ final class MenuBarOverlay: NSObject {
     func verifyCompactButtonDispatch() -> Bool {
         hideStrip()
         let original = actionInvoked
+        let wasOptionDown = optionDown
         var performed: [String] = []
         actionInvoked = { _ = $0.perform() }
         defer {
             actionInvoked = original
+            setOptionDown(wasOptionDown)
             refreshNow()
         }
         let controls = [
@@ -491,7 +496,11 @@ final class MenuBarOverlay: NSObject {
         ]
         showCompactButtons(controls)
         for item in compactButtons.prefix(controls.count) { item.button?.performClick(nil) }
-        return performed == ["first", "second"]
+        setOptionDown(true)
+        setSelection(1, position: 0.75)
+        guard let press = selectedAction() else { return false }
+        press()
+        return performed == ["first", "second", "second"]
     }
 
     private func showCompact(_ layout: StripLayout, progress: CGFloat?) {

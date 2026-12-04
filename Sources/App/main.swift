@@ -512,7 +512,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             if let menu = self.statusItem.menu {
                 self.menuWillOpen(menu)
                 guard menu.items.contains(where: { $0.title == "Sound Settings" && $0.target === self }),
-                      menu.items.contains(where: { $0.title == "Manage Pinned Apps" && $0.submenu != nil })
+                      menu.items.contains(where: { $0.title == "Manage Pinned Apps" && $0.submenu != nil }),
+                      menu.items.contains(where: { $0.title == "Control Strip"
+                          && $0.submenu?.items.contains(where: { $0.title == "System Buttons" }) == true })
                 else {
                     fputs("The status menu did not expose its usable fallback controls.\n", stderr)
                     exit(EXIT_FAILURE)
@@ -526,7 +528,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             }
             self.pressMonitor.disarm()
             guard self.overlay?.verifyCompactButtonDispatch() == true, self.verifyInlineButtonDispatch() else {
-                fputs("The inline button did not dispatch its selected action.\n", stderr)
+                fputs("Inline, compact, or selected trackpad control did not execute its action.\n", stderr)
                 exit(EXIT_FAILURE)
             }
             let previousCheck = self.lastPermissionCheck
@@ -546,7 +548,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
                 }
             }
             do {
-                try Data("ContextBar launched through Launch Services with a frontmost normal Status window\nInline button dispatched its native action\nNative compact status button dispatched its action\nRefresh updated permission status\nBoth settings actions opened and hid the status panel\n".utf8)
+                try Data("ContextBar launched through Launch Services with a frontmost normal Status window\nInline and compact buttons executed their actions; selected trackpad action executed\nRefresh updated permission status\nBoth settings actions opened and hid the status panel\n".utf8)
                     .write(to: URL(fileURLWithPath: markerPath), options: .atomic)
                 NSApp.terminate(nil)
             } catch {
