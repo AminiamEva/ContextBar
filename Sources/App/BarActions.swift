@@ -55,7 +55,7 @@ enum BarActions {
                 for item in children(of: menu, limit: 32) {
                     guard ProcessInfo.processInfo.systemUptime < deadline else { break }
                     guard let title = attribute(item, kAXTitleAttribute) as? String,
-                          let command = commands.first(where: { $0.names.contains(normalized(title)) }),
+                          let command = commands.first(where: { $0.matches(normalized(title)) }),
                           found[command.id] == nil,
                           (attribute(item, kAXEnabledAttribute) as? Bool) == true,
                           actions(of: item).contains(kAXPressAction)
@@ -100,6 +100,12 @@ enum BarActions {
         let id: String
         let symbol: String
         let names: Set<String>
+
+        func matches(_ title: String) -> Bool {
+            if names.contains(title) { return true }
+            guard ["undo", "redo", "quick-look"].contains(id) else { return false }
+            return names.contains { title.hasPrefix($0 + " ") }
+        }
     }
 
     private static let commands = [

@@ -14,7 +14,7 @@ enum MenuBarBounds {
 
     static func applicationRects(pid: pid_t, desktopTop: CGFloat) -> [CGRect]? {
         let application = AXUIElementCreateApplication(pid)
-        _ = AXUIElementSetMessagingTimeout(application, 0.12)
+        _ = AXUIElementSetMessagingTimeout(application, 0.045)
 
         var menuValue: CFTypeRef?
         guard AXUIElementCopyAttributeValue(application, kAXMenuBarAttribute as CFString, &menuValue) == .success,
@@ -27,9 +27,10 @@ enum MenuBarBounds {
               let children = childrenValue as? [AXUIElement], !children.isEmpty, children.count <= 40
         else { return nil }
 
+        let deadline = ProcessInfo.processInfo.systemUptime + 0.07
         var rectangles: [CGRect] = []
         for child in children {
-            guard let rectangle = frame(of: child) else { return nil }
+            guard ProcessInfo.processInfo.systemUptime < deadline, let rectangle = frame(of: child) else { return nil }
             if !rectangle.isEmpty {
                 rectangles.append(appKitRect(rectangle, desktopTop: desktopTop))
             }

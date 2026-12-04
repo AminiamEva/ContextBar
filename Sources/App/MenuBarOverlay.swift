@@ -8,6 +8,7 @@ final class MenuBarOverlay: NSObject {
     private var panels: [NSPanel] = []
     private var segments: [StripSegmentView] = []
     private var timeline: MediaTimeline?
+    private var focusObserver: FocusObserver?
     private var timelineEnabled = false
     private var previewTimeline = false
     private var previewProgress: CGFloat = 0.42
@@ -36,7 +37,11 @@ final class MenuBarOverlay: NSObject {
     var trackpadControlCount: Int { timelineEnabled ? 1 : displayedActions.count }
     var actionInvoked: ((BarAction) -> Void)?
     var pinnedActions: (() -> [BarAction])?
-    var enabled = true { didSet { refreshNow() } }
+    var enabled = true {
+        didSet {
+            if oldValue != enabled { invalidate() }
+        }
+    }
 
     init(anchor: NSStatusBarButton) {
         self.anchor = anchor
@@ -129,6 +134,7 @@ final class MenuBarOverlay: NSObject {
     }
 
     @objc private func sessionResigned(_ notification: Notification) {
+        focusObserver = nil
         sessionActive = false
         invalidate()
     }
@@ -139,6 +145,7 @@ final class MenuBarOverlay: NSObject {
     }
 
     @objc private func willSleep(_ notification: Notification) {
+        focusObserver = nil
         sleeping = true
         invalidate()
     }
@@ -159,10 +166,12 @@ final class MenuBarOverlay: NSObject {
             return
         }
         guard enabled else {
+            focusObserver = nil
             statusMessage = "Inline controls are hidden. Actions are available in the ContextBar menu."
             return
         }
         guard AXIsProcessTrusted() else {
+            focusObserver = nil
             statusMessage = "Open Accessibility Settings and enable ContextBar so it can find space in the menu bar."
             return
         }
@@ -172,6 +181,12 @@ final class MenuBarOverlay: NSObject {
         else {
             statusMessage = "Show the system menu bar, then click Refresh."
             return
+        }
+
+        if focusObserver?.isWatching(frontmost) != true {
+            let observer = FocusObserver(pid: frontmost.processIdentifier)
+            observer.changed = { [weak self] in self?.invalidate() }
+            focusObserver = observer
         }
 
         let barHeight = screen.frame.maxY - screen.visibleFrame.maxY

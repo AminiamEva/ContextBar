@@ -252,6 +252,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func optionChanged(_ down: Bool) {
         overlay?.setOptionDown(down)
+        let name = down ? "option" : "slider.horizontal.3"
+        let label = down ? "ContextBar: Option held" : "ContextBar"
+        let image = NSImage(systemSymbolName: name, accessibilityDescription: label)
+        statusItem.button?.image = image
+        statusItem.button?.title = image == nil ? "CB" : ""
+        statusItem.button?.toolTip = label
         statusItem.button?.contentTintColor = down ? .controlAccentColor : nil
         if down, let overlay, overlay.trackpadControlCount > 0 {
             let result = touchBackend.start(topFraction: Float(topPercentage) / 100,
