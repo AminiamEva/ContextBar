@@ -39,7 +39,7 @@ jobs:
           printf '%s\n' "$plan" | grep -Fx 'Would run: /usr/bin/tccutil reset Accessibility io.github.aminiameva.contextbar'
           printf '%s\n' "$plan" | grep -Fx 'Would run: /usr/bin/tccutil reset ListenEvent io.github.aminiameva.contextbar'
           plan="$(/bin/bash Scripts/cleanup-contextbar.sh --dry-run --keep-permissions)"
-          test "$plan" = 'Preview complete. No changes were made.'
+          [[ "$plan" != *"Would run:"* && "$plan" == *"Preview complete. No changes were made."* ]]
 
       - name: Build and sign
         shell: bash
