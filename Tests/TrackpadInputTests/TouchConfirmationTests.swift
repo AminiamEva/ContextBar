@@ -12,6 +12,18 @@ final class TouchConfirmationTests: XCTestCase {
         XCTAssertFalse(state.confirm())
     }
 
+    func testPressReleaseMustHaveTheSameEventNumber() {
+        var pair = TrackpadPressPair()
+        XCTAssertFalse(pair.begin(number: 0))
+        XCTAssertTrue(pair.begin(number: 41))
+        XCTAssertFalse(pair.begin(number: 42))
+        XCTAssertFalse(pair.matches(number: 42))
+        XCTAssertFalse(pair.end(number: 42))
+        XCTAssertTrue(pair.matches(number: 41))
+        XCTAssertTrue(pair.end(number: 41))
+        XCTAssertFalse(pair.isPaired)
+    }
+
     func testLiftCancelsAndNewContactAllowsAnotherAction() {
         var state = TouchConfirmation()
         state.updateContact(present: true)

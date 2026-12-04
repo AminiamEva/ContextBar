@@ -17,9 +17,9 @@ final class MenuBarGeometryTests: XCTestCase {
     func testKeepsWholeButtonsOnEachSide() throws {
         let layout = try XCTUnwrap(MenuBarGeometry.buttons(in: spans(notch: notch), count: 5))
         XCTAssertEqual(layout.slices.count, 2)
-        XCTAssertEqual(layout.slices[0].frame.width, 120)
-        XCTAssertEqual(layout.slices[1].frame.width, 30)
-        XCTAssertEqual(layout.slices[1].logicalStart, 120)
+        XCTAssertEqual(layout.slices[0].frame.width, 90)
+        XCTAssertEqual(layout.slices[1].frame.width, 60)
+        XCTAssertEqual(layout.slices[1].logicalStart, 90)
         XCTAssertLessThan(layout.slices[0].frame.maxX, notch.minX)
         XCTAssertGreaterThan(layout.slices[1].frame.minX, notch.maxX)
     }

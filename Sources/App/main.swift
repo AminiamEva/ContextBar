@@ -10,7 +10,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     private let pinned = PinnedApplications()
     private let modifierMonitor = ModifierMonitor()
     private let touchBackend = MultitouchBackend()
-    private let confirmShortcut = ConfirmShortcut()
+    private let pressMonitor = TrackpadPressMonitor()
     private var touchConfirmation = TouchConfirmation()
     private var touchTimeout: Timer?
     private var startupPanel: StartupPanel?
@@ -65,7 +65,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             overlay = MenuBarOverlay(anchor: button)
             overlay?.actionInvoked = { [weak self] action in self?.perform(action) }
             overlay?.layoutDidInvalidate = { [weak self] in self?.cancelTrackpadSelection() }
-            confirmShortcut.perform = { [weak self] in self?.confirmTrackpadSelection() }
+            pressMonitor.prepareAction = { [weak self] in self?.prepareTrackpadPress() }
             overlay?.pinnedActions = { [weak self] in self?.pinned.actions() ?? [] }
             overlay?.enabled = !UserDefaults.standard.bool(forKey: hideInlineKey)
             pinned.didChange = { [weak self] in self?.overlay?.invalidate() }
@@ -293,11 +293,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
                 self.overlay?.setSelection(index, position: position)
                 self.touchConfirmation.updateContact(present: position != nil)
                 if self.touchConfirmation.isReady {
-                    if self.confirmShortcut.arm() {
-                        self.trackpadStatus = "Press Return while holding Option to confirm."
+                    if self.pressMonitor.arm() {
+                        self.trackpadStatus = "Press the trackpad to use the selected control."
                         self.watchForLostTouch()
                     } else {
-                        self.trackpadStatus = "Option–Return is unavailable. Click the menu bar control to confirm."
+                        self.trackpadStatus = "macOS did not enable trackpad click handling. Click the menu bar control with the pointer."
                     }
                 } else {
                     self.clearConfirmation()
@@ -322,7 +322,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     }
 
     private func clearConfirmation() {
-        confirmShortcut.disarm()
+        pressMonitor.disarm()
         touchTimeout?.invalidate()
         touchTimeout = nil
     }
@@ -348,18 +348,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         overlay?.setSelection(nil, position: nil)
     }
 
-    private func confirmTrackpadSelection() {
-        guard modifierMonitor.optionDown else { return }
-        guard touchBackend.hasRecentContact else {
-            if let touchTimeout { checkTouch(touchTimeout) }
-            return
+    private func prepareTrackpadPress() -> (() -> Void)? {
+        guard modifierMonitor.optionDown, touchBackend.hasRecentContact,
+              let action = overlay?.selectedAction(), touchConfirmation.confirm()
+        else { return nil }
+
+        return { [weak self] in
+            guard let self else { return }
+            self.clearConfirmation()
+            action()
+            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+            self.trackpadStatus = "Lift your finger to make another selection."
+            self.updateStartupPanel()
         }
-        guard touchConfirmation.confirm() else { return }
-        clearConfirmation()
-        overlay?.confirmTouchSelection()
-        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-        trackpadStatus = "Lift your finger to make another selection."
-        updateStartupPanel()
     }
 
     @objc private func requestAccessibility() { openPrivacySettings(.accessibility) }
@@ -463,14 +464,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
                 }
             }
             self.overlay?.refreshNow()
-            guard AXIsProcessTrusted() || self.overlay?.hasCompactControls == true,
-                  self.confirmShortcut.arm()
-            else {
-                try? Data("Could not create native compact controls or register Option–Return.".utf8)
+            guard AXIsProcessTrusted() || self.overlay?.hasCompactControls == true else {
+                try? Data("Could not create native compact menu bar controls.".utf8)
                     .write(to: URL(fileURLWithPath: markerPath + ".error"))
                 exit(EXIT_FAILURE)
             }
-            self.confirmShortcut.disarm()
+            self.pressMonitor.disarm()
             guard self.verifyInlineButtonDispatch() else {
                 fputs("The inline button did not dispatch its selected action.\n", stderr)
                 exit(EXIT_FAILURE)
@@ -492,7 +491,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
                 }
             }
             do {
-                try Data("ContextBar launched through Launch Services with a frontmost normal Status window\nInline button dispatched its native action\nCompact status item and Option–Return registration verified\nRefresh updated permission status\nBoth settings actions opened and hid the status panel\n".utf8)
+                try Data("ContextBar launched through Launch Services with a frontmost normal Status window\nInline button dispatched its native action\nNative compact status item verified\nRefresh updated permission status\nBoth settings actions opened and hid the status panel\n".utf8)
                     .write(to: URL(fileURLWithPath: markerPath), options: .atomic)
                 NSApp.terminate(nil)
             } catch {

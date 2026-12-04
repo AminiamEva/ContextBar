@@ -120,14 +120,22 @@ final class MenuBarOverlay: NSObject {
         }
     }
 
-    func confirmTouchSelection() {
-        guard optionDown else { return }
+    func selectedAction() -> (() -> Void)? {
+        guard optionDown else { return nil }
+        let version = layoutVersion
         if timelineEnabled, let fraction = touchProgress {
-            commitProgress(fraction)
-            touchProgress = nil
-            refreshProgress()
-        } else if let selection, displayedActions.indices.contains(selection) {
-            actionInvoked?(displayedActions[selection])
+            return { [weak self] in
+                guard let self, self.layoutVersion == version else { return }
+                self.commitProgress(fraction)
+                self.touchProgress = nil
+                self.refreshProgress()
+            }
+        }
+        guard let selection, displayedActions.indices.contains(selection) else { return nil }
+        let action = displayedActions[selection]
+        return { [weak self] in
+            guard let self, self.layoutVersion == version else { return }
+            self.actionInvoked?(action)
         }
     }
 

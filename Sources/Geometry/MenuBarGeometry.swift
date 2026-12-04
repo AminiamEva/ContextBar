@@ -52,6 +52,21 @@ public enum MenuBarGeometry {
             spans.reduce(0) { total, span in total + Int(span.width) / width } >= count
         }) else { return nil }
 
+        if spans.count == 2, count > 1 {
+            let left = spans[0], right = spans[1]
+            let leftCapacity = Int(left.width) / width
+            let rightCapacity = Int(right.width) / width
+            if leftCapacity > 0, rightCapacity > 0 {
+                let leftCount = min(count - 1, leftCapacity, max(count - rightCapacity, (count + 1) / 2))
+                let leftWidth = CGFloat(leftCount * width)
+                let rightWidth = CGFloat((count - leftCount) * width)
+                let leftFrame = CGRect(x: left.maxX - leftWidth, y: left.minY, width: leftWidth, height: left.height)
+                let rightFrame = CGRect(x: right.minX, y: right.minY, width: rightWidth, height: right.height)
+                return StripLayout(slices: [StripSlice(frame: leftFrame, logicalStart: 0),
+                                           StripSlice(frame: rightFrame, logicalStart: leftWidth)])
+            }
+        }
+
         var remaining = count
         var offset: CGFloat = 0
         let slices = spans.compactMap { span -> StripSlice? in
