@@ -476,6 +476,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         ]
         let segment = StripSegmentView(slice: slice, logicalWidth: layout.logicalWidth,
                                        firstControl: 0, controls: actions, progress: nil)
+        let window = NSPanel(contentRect: slice.frame, styleMask: [.borderless, .nonactivatingPanel],
+                             backing: .buffered, defer: false)
+        window.contentView = segment
         segment.actionInvoked = { [weak self] in self?.perform($0) }
         let buttons = segment.subviews.compactMap { $0 as? NSButton }
         segment.layoutSubtreeIfNeeded()
@@ -485,7 +488,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         buttons[0].performClick(nil)
         guard lastActionStatus == "Last action: First — accepted." else { return false }
         buttons[1].performClick(nil)
-        return performed == ["first", "second"] && lastActionStatus == "Last action: Second — could not confirm."
+        return withExtendedLifetime(window) {
+            performed == ["first", "second"] && lastActionStatus == "Last action: Second — could not confirm."
+        }
     }
 
     private func runSmokeTest(markerPath: String) {
@@ -527,8 +532,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
                 exit(EXIT_FAILURE)
             }
             self.pressMonitor.disarm()
-            guard self.overlay?.verifyCompactButtonDispatch() == true, self.verifyInlineButtonDispatch() else {
-                fputs("Inline, compact, or selected trackpad control did not execute its action.\n", stderr)
+            let compactPassed = self.overlay?.verifyCompactButtonDispatch() == true
+            let inlinePassed = self.verifyInlineButtonDispatch()
+            guard compactPassed, inlinePassed else {
+                let reason = "Control actions: compact and selected trackpad=\(compactPassed), inline=\(inlinePassed)."
+                try? Data(reason.utf8).write(to: URL(fileURLWithPath: markerPath + ".error"))
                 exit(EXIT_FAILURE)
             }
             let previousCheck = self.lastPermissionCheck

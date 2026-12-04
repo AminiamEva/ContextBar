@@ -40,6 +40,7 @@ final class StripSegmentView: NSView {
             button.action = #selector(invoke(_:))
             addSubview(button)
         }
+        needsLayout = true
         toolTip = progress == nil ? nil : "Playback position"
     }
 

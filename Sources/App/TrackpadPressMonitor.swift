@@ -72,7 +72,6 @@ final class TrackpadPressMonitor {
             guard armed, touch, number > 0, !buttons.isPaired,
                   event.flags.contains(.maskAlternate),
                   event.flags.intersection([.maskCommand, .maskControl, .maskShift]).isEmpty,
-                  event.getIntegerValueField(.mouseEventClickState) == 1,
                   let action = prepareAction?(), buttons.begin(number: number)
             else { return false }
 
