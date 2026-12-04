@@ -49,6 +49,13 @@ jobs:
           fi
           Scripts/package.sh "$RUNNER_TEMP/contextbar-dist"
 
+      - name: Verify registration and scoped permission reset on the runner
+        run: |
+          app="$RUNNER_TEMP/contextbar-dist/ContextBar.app"
+          plan="$(/bin/bash Scripts/cleanup-contextbar.sh --dry-run --app "$app")"
+          [[ "$plan" == *"Would register: "*"/ContextBar.app"* ]]
+          /bin/bash Scripts/cleanup-contextbar.sh --app "$app"
+
       - name: Smoke-test packaged app
         run: Scripts/smoke-test.sh "$RUNNER_TEMP/contextbar-dist/ContextBar-arm64.zip"
 

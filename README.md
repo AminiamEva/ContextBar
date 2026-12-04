@@ -26,7 +26,7 @@ ContextBar 面向搭载 Apple Silicon 的 MacBook，在 macOS 菜单栏的空白
 
 ## 安装前清理
 
-退出 ContextBar，保留当前应用副本，再在 Mac 的终端运行 `bash Scripts/cleanup-contextbar.sh`，完成后替换应用。脚本只移走 ContextBar 当前用户的缓存和窗口记忆，并重置辅助功能及输入监控。固定应用和偏好设置会保留。加 `--dry-run` 可以先预览，加 `--keep-permissions` 可以只清理缓存和窗口记忆。重置权限后，新版需要重新授权。
+退出 ContextBar，保留当前应用副本，再在 Mac 的终端运行 `bash Scripts/cleanup-contextbar.sh`，完成后替换应用。脚本只移走 ContextBar 当前用户的缓存和窗口记忆，并重置辅助功能及输入监控。固定应用和偏好设置会保留。加 `--dry-run` 可以先预览，加 `--keep-permissions` 可以只清理缓存和窗口记忆。重置权限后，新版需要重新授权。脚本会先登记能找到的 ContextBar.app。应用在其他位置时，可以用 `--app "/实际路径/ContextBar.app"` 指定解压后的应用。若旧版已移除，可以从「应用程序」里尚未启动的新副本完成清理。
 
 ## 开发
 
