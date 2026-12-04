@@ -35,6 +35,8 @@ final class MenuBarOverlay: NSObject {
 
     var trackpadControlCount: Int { timelineEnabled ? 1 : displayedActions.count }
     var actionInvoked: ((BarAction) -> Void)?
+    var pinnedActions: (() -> [BarAction])?
+    var enabled = true { didSet { refreshNow() } }
 
     init(anchor: NSStatusBarButton) {
         self.anchor = anchor
@@ -156,6 +158,10 @@ final class MenuBarOverlay: NSObject {
             statusMessage = "Menu bar display paused."
             return
         }
+        guard enabled else {
+            statusMessage = "Inline controls are hidden. Actions are available in the ContextBar menu."
+            return
+        }
         guard AXIsProcessTrusted() else {
             statusMessage = "Open Accessibility Settings and enable ContextBar so it can find space in the menu bar."
             return
@@ -225,7 +231,9 @@ final class MenuBarOverlay: NSObject {
             }
         }
 
-        let available = BarActions.context(for: frontmost) + BarActions.system()
+        let context = BarActions.context(for: frontmost)
+        let pinned = Array((pinnedActions?() ?? []).prefix(2))
+        let available = Array(context.prefix(3)) + pinned + BarActions.system() + Array(context.dropFirst(3))
         for count in stride(from: min(5, available.count), through: 1, by: -1) {
             if let layout = MenuBarGeometry.buttons(in: spans, count: count) {
                 displayedActions = Array(available.prefix(count))

@@ -21,6 +21,17 @@ enum AudioControls {
         return !volumeAddresses(for: output).isEmpty
     }
 
+    static var volume: Float32? {
+        guard let output else { return nil }
+        let levels = volumeAddresses(for: output).compactMap { address -> Float32? in
+            var property = address
+            var value: Float32 = 0
+            return read(output, &property, &value) ? value : nil
+        }
+        guard !levels.isEmpty else { return nil }
+        return levels.reduce(0, +) / Float32(levels.count)
+    }
+
     static var isMuted: Bool? {
         guard let output else { return nil }
         let addresses = muteAddresses(for: output)

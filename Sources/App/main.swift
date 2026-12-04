@@ -6,15 +6,18 @@ import TrackpadInput
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private var overlay: MenuBarOverlay?
+    private let pinned = PinnedApplications()
     private let modifierMonitor = ModifierMonitor()
     private let touchBackend = MultitouchBackend()
     private var startupPanel: StartupPanel?
     private var dynamicMenuItems: [NSMenuItem] = []
     private var menuActions: [BarAction] = []
+    private var runningApplications: [NSRunningApplication] = []
     private var trackpadStatus = ""
     private var settingsHint = ""
     private var lastPermissionCheck: Date?
     private let topPercentageKey = "topTrackpadPercentage"
+    private let hideInlineKey = "hideInlineControls"
     private let firstLaunchKey = "hasShownStartupPanel"
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -42,6 +45,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 item.state = percentage == topPercentage ? .on : .off
             }
             range.submenu = percentages
+            let inline = menu.addItem(withTitle: "Show Inline Controls", action: #selector(toggleInline(_:)), keyEquivalent: "")
+            inline.target = self
+            inline.state = UserDefaults.standard.bool(forKey: hideInlineKey) ? .off : .on
             let preview = menu.addItem(withTitle: "Preview Timeline", action: #selector(toggleTimelinePreview(_:)), keyEquivalent: "")
             preview.target = self
             let reveal = menu.addItem(withTitle: "Show ContextBar in Finder", action: #selector(revealApplication), keyEquivalent: "")
@@ -52,6 +58,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
             overlay = MenuBarOverlay(anchor: button)
             overlay?.actionInvoked = { [weak self] action in self?.perform(action) }
+            overlay?.pinnedActions = { [weak self] in self?.pinned.actions() ?? [] }
+            overlay?.enabled = !UserDefaults.standard.bool(forKey: hideInlineKey)
+            pinned.didChange = { [weak self] in self?.overlay?.invalidate() }
             modifierMonitor.optionDidChange = { [weak self] down in
                 self?.optionChanged(down)
             }
@@ -112,6 +121,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         overlay?.setPreviewTimeline(preview)
     }
 
+    @objc private func toggleInline(_ item: NSMenuItem) {
+        let enabled = item.state != .on
+        item.state = enabled ? .on : .off
+        UserDefaults.standard.set(!enabled, forKey: hideInlineKey)
+        overlay?.enabled = enabled
+    }
+
     @objc private func revealApplication() {
         NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
     }
@@ -130,24 +146,89 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         dynamicMenuItems.forEach { menu.removeItem($0) }
         dynamicMenuItems.removeAll(keepingCapacity: true)
         let app = NSWorkspace.shared.frontmostApplication
-        let context = BarActions.context(for: app)
-        let system = BarActions.system()
-        menuActions = context + system
-        for (index, action) in menuActions.enumerated() {
-            if index == 0 || index == context.count {
-                let heading = index < context.count ? app?.localizedName ?? "Current App" : "System"
-                let item = NSMenuItem(title: heading, action: nil, keyEquivalent: "")
-                item.isEnabled = false
-                appendMenuItem(item, to: menu)
-            }
-            let item = NSMenuItem(title: action.title, action: #selector(invokeMenuAction(_:)), keyEquivalent: "")
-            item.target = self
-            item.tag = index
-            item.indentationLevel = 1
-            item.image = NSImage(systemSymbolName: action.symbol, accessibilityDescription: nil)
+        menuActions.removeAll(keepingCapacity: true)
+        if let level = AudioControls.volume {
+            let item = NSMenuItem(title: "Volume", action: nil, keyEquivalent: "")
+            let view = NSView(frame: NSRect(x: 0, y: 0, width: 242, height: 42))
+            let label = NSTextField(labelWithString: "Volume")
+            label.frame = NSRect(x: 14, y: 12, width: 60, height: 18)
+            let slider = NSSlider(value: Double(level), minValue: 0, maxValue: 1,
+                                  target: self, action: #selector(changeVolume(_:)))
+            slider.frame = NSRect(x: 80, y: 10, width: 145, height: 21)
+            slider.setAccessibilityLabel("Output Volume")
+            slider.isContinuous = true
+            view.addSubview(label)
+            view.addSubview(slider)
+            item.view = view
             appendMenuItem(item, to: menu)
         }
-        if !menuActions.isEmpty { appendMenuItem(.separator(), to: menu) }
+
+        let groups = [
+            (app?.localizedName ?? "Current App", BarActions.context(for: app)),
+            ("System", BarActions.system()),
+            ("Pinned", pinned.actions())
+        ]
+        for (heading, actions) in groups where !actions.isEmpty {
+            let item = NSMenuItem(title: heading, action: nil, keyEquivalent: "")
+            item.isEnabled = false
+            appendMenuItem(item, to: menu)
+            for action in actions {
+                let entry = actionMenuItem(action)
+                entry.indentationLevel = 1
+                appendMenuItem(entry, to: menu)
+            }
+        }
+
+        let windows = BarActions.windows(for: app)
+        if !windows.isEmpty {
+            let group = NSMenuItem(title: "Switch Window", action: nil, keyEquivalent: "")
+            let submenu = NSMenu()
+            for action in windows { submenu.addItem(actionMenuItem(action)) }
+            group.submenu = submenu
+            appendMenuItem(group, to: menu)
+        }
+
+        runningApplications = NSWorkspace.shared.runningApplications.filter {
+            $0.activationPolicy == .regular && $0.localizedName != nil && !$0.isTerminated
+        }.sorted { ($0.localizedName ?? "").localizedStandardCompare($1.localizedName ?? "") == .orderedAscending }
+        if !runningApplications.isEmpty {
+            let group = NSMenuItem(title: "Switch App", action: nil, keyEquivalent: "")
+            let submenu = NSMenu()
+            for (index, running) in runningApplications.enumerated() {
+                let item = submenu.addItem(withTitle: running.localizedName ?? "Application",
+                                           action: #selector(switchApplication(_:)), keyEquivalent: "")
+                item.tag = index
+                item.target = self
+                item.state = running == app ? .on : .off
+            }
+            group.submenu = submenu
+            appendMenuItem(group, to: menu)
+        }
+
+        let manage = NSMenuItem(title: "Manage Pinned Apps", action: nil, keyEquivalent: "")
+        manage.submenu = pinned.managementMenu()
+        appendMenuItem(manage, to: menu)
+        appendMenuItem(.separator(), to: menu)
+    }
+
+    private func actionMenuItem(_ action: BarAction) -> NSMenuItem {
+        let item = NSMenuItem(title: action.title, action: #selector(invokeMenuAction(_:)), keyEquivalent: "")
+        item.target = self
+        item.tag = menuActions.count
+        item.image = NSImage(systemSymbolName: action.symbol, accessibilityDescription: nil)
+        menuActions.append(action)
+        return item
+    }
+
+    @objc private func changeVolume(_ sender: NSSlider) {
+        if let current = AudioControls.volume {
+            _ = AudioControls.adjust(by: sender.floatValue - current)
+        }
+    }
+
+    @objc private func switchApplication(_ sender: NSMenuItem) {
+        guard runningApplications.indices.contains(sender.tag) else { return }
+        _ = runningApplications[sender.tag].activate(from: NSRunningApplication.current, options: [])
     }
 
     private func appendMenuItem(_ item: NSMenuItem, to menu: NSMenu) {
@@ -246,6 +327,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                   FileManager.default.fileExists(atPath: Bundle.main.bundleURL.path),
                   self.overlay != nil
             else { exit(EXIT_FAILURE) }
+            if let menu = self.statusItem.menu {
+                self.menuWillOpen(menu)
+                guard menu.items.contains(where: { $0.title == "Sound Settings" && $0.target === self }),
+                      menu.items.contains(where: { $0.title == "Manage Pinned Apps" && $0.submenu != nil })
+                else {
+                    fputs("The status menu did not expose its usable fallback controls.\n", stderr)
+                    exit(EXIT_FAILURE)
+                }
+            }
             let previousCheck = self.lastPermissionCheck
             self.refresh()
             guard self.lastPermissionCheck != previousCheck,

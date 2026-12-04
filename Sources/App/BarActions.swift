@@ -74,6 +74,28 @@ enum BarActions {
         return commands.compactMap { found[$0.id] }.prefix(4).map { $0 }
     }
 
+    static func windows(for application: NSRunningApplication?) -> [BarAction] {
+        guard AXIsProcessTrusted(), let application, application.processIdentifier != getpid()
+        else { return [] }
+        let pid = application.processIdentifier
+        let root = AXUIElementCreateApplication(pid)
+        _ = AXUIElementSetMessagingTimeout(root, 0.04)
+        var out: CFArray?
+        guard AXUIElementCopyAttributeValues(root, kAXWindowsAttribute as CFString, 0, 12, &out) == .success,
+              let windows = out as? [AXUIElement] else { return [] }
+        let deadline = ProcessInfo.processInfo.systemUptime + 0.05
+        return windows.enumerated().compactMap { index, window in
+            guard ProcessInfo.processInfo.systemUptime < deadline,
+                  let title = attribute(window, kAXTitleAttribute) as? String, !title.isEmpty,
+                  actions(of: window).contains(kAXRaiseAction) else { return nil }
+            return BarAction(id: "window-\(index)", symbol: "macwindow", title: title) {
+                guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
+                else { return false }
+                return AXUIElementPerformAction(window, kAXRaiseAction as CFString) == .success
+            }
+        }
+    }
+
     private struct Command {
         let id: String
         let symbol: String
@@ -84,6 +106,10 @@ enum BarActions {
         Command(id: "back", symbol: "chevron.left", names: ["back", "go back", "后退", "返回"]),
         Command(id: "forward", symbol: "chevron.right", names: ["forward", "go forward", "前进"]),
         Command(id: "reload", symbol: "arrow.clockwise", names: ["reload", "reload page", "重新载入", "重新载入页面"]),
+        Command(id: "play", symbol: "play", names: ["play", "播放"]),
+        Command(id: "pause", symbol: "pause", names: ["pause", "暂停"]),
+        Command(id: "next-track", symbol: "forward.end", names: ["next track", "next song", "下一首"]),
+        Command(id: "previous-track", symbol: "backward.end", names: ["previous track", "previous song", "上一首"]),
         Command(id: "new-tab", symbol: "plus.square.on.square", names: ["new tab", "新建标签页", "新建标签"]),
         Command(id: "quick-look", symbol: "eye", names: ["quick look", "快速查看", "快速查看项目"]),
         Command(id: "new-folder", symbol: "folder.badge.plus", names: ["new folder", "新建文件夹"]),
