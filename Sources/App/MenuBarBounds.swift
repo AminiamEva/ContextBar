@@ -68,7 +68,7 @@ enum MenuBarBounds {
                   abs(rectangle.midY - menuBar.midY) <= menuBar.height * 0.75
             else { continue }
             let knownItem = inventory?.contains(number.uint32Value) == true
-            let statusWindow = layer == statusLevel || (anchorLayer == layer && rectangle.midX >= menuBar.midX)
+            let statusWindow = layer >= statusLevel || (anchorLayer == layer && rectangle.midX >= menuBar.midX)
             if knownItem || statusWindow { rectangles.append(rectangle) }
         }
         return rectangles

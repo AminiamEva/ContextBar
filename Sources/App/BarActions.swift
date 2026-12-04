@@ -67,8 +67,8 @@ enum BarActions {
                           actions(of: item).contains(kAXPressAction)
                     else { continue }
                     found[command.id] = BarAction(id: command.id, symbol: command.symbol, title: title) {
-                        guard AXIsProcessTrusted(),
-                              NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+                        guard AXIsProcessTrusted(), let frontmost = NSWorkspace.shared.frontmostApplication,
+                              frontmost.processIdentifier == pid || frontmost.processIdentifier == getpid(),
                               (attribute(item, kAXEnabledAttribute) as? Bool) == true
                         else { return false }
                         return AXUIElementPerformAction(item, kAXPressAction as CFString) == .success

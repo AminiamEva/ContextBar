@@ -34,6 +34,7 @@ final class MenuBarOverlay: NSObject {
     private var panels: [NSPanel] = []
     private var compactItem: NSStatusItem?
     private var compactButtons: [NSStatusItem] = []
+    private var compactButtonActions: [BarAction] = []
     private var compactView: StripSegmentView?
     private var segments: [StripSegmentView] = []
     private var timeline: MediaTimeline?
@@ -237,6 +238,8 @@ final class MenuBarOverlay: NSObject {
     }
 
     @objc private func environmentChanged(_ notification: Notification) {
+        if notification.name == NSWorkspace.didActivateApplicationNotification,
+           NSWorkspace.shared.frontmostApplication?.processIdentifier == getpid() { return }
         if hasCompactControls,
            notification.name == NSWindow.didMoveNotification
              || notification.name == NSWindow.didChangeOcclusionStateNotification { return }
@@ -371,7 +374,8 @@ final class MenuBarOverlay: NSObject {
                 show(layout, progress: nil)
                 usingInline = true
                 statusMessage = previewTimeline ? "There is not enough room for a timeline."
-                    : "Click a menu bar control, or open the ContextBar menu for more actions."
+                    : layout.slices.count == 2 ? "Controls are displayed on both sides of the cutout."
+                    : "Controls are displayed in one available menu bar area."
                 return
             }
         }
@@ -421,6 +425,7 @@ final class MenuBarOverlay: NSObject {
         displayedActions = actions
         timelineEnabled = false
         segments.removeAll(keepingCapacity: true)
+        compactButtonActions = actions
         while compactButtons.count < actions.count {
             compactButtons.append(NSStatusBar.system.statusItem(withLength: 44))
         }
@@ -442,8 +447,8 @@ final class MenuBarOverlay: NSObject {
     }
 
     @objc private func performCompactAction(_ button: NSStatusBarButton) {
-        guard displayedActions.indices.contains(button.tag) else { return }
-        actionInvoked?(displayedActions[button.tag])
+        guard compactButtonActions.indices.contains(button.tag) else { return }
+        actionInvoked?(compactButtonActions[button.tag])
     }
 
     func verifyCompactButtonDispatch() -> Bool {
