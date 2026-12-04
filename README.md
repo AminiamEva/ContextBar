@@ -24,6 +24,10 @@ ContextBar 面向搭载 Apple Silicon 的 MacBook，在 macOS 菜单栏的空白
 4. **Option input verified** 表示 ContextBar 已实际收到 Option 事件。此时可以直接试触控板顶部区域。
 
 
+## 安装前清理
+
+退出 ContextBar，保留当前应用副本，再在 Mac 的终端运行 `bash Scripts/cleanup-contextbar.sh`，完成后替换应用。脚本只移走 ContextBar 当前用户的缓存和窗口记忆，并重置辅助功能及输入监控。固定应用和偏好设置会保留。加 `--dry-run` 可以先预览，加 `--keep-permissions` 可以只清理缓存和窗口记忆。重置权限后，新版需要重新授权。
+
 ## 开发
 
 项目使用 Swift Package Manager 和 AppKit。源码、工作流和打包脚本都在此仓库中。推送分支或提交 PR 后，在 GitHub Actions 的远程 Apple Silicon runner 上检查编译警告、代码签名和 AppKit 启动。在实际 MacBook 上按[硬件验收清单](Docs/HardwareValidation.md)验证菜单栏布局和后续触控板行为。参见[技术调研与验收顺序](Docs/Architecture.md)。
