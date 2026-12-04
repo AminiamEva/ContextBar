@@ -64,12 +64,21 @@ final class MenuBarOverlay: NSObject {
         panel.orderOut(nil)
         layoutVisible = false
         refreshTimer?.invalidate()
+        refreshTimer = nil
         guard sessionActive, !sleeping else {
             statusMessage = "Menu bar display paused."
             return
         }
         refreshTimer = Timer.scheduledTimer(timeInterval: 0.15, target: self,
                                             selector: #selector(update(_:)), userInfo: nil, repeats: false)
+    }
+
+    func refreshNow() {
+        refreshTimer?.invalidate()
+        refreshTimer = nil
+        panel.orderOut(nil)
+        layoutVisible = false
+        updateLayout()
     }
 
     func setOptionDown(_ down: Bool) {
@@ -128,7 +137,14 @@ final class MenuBarOverlay: NSObject {
 
     @objc private func update(_ timer: Timer) {
         refreshTimer = nil
-        guard sessionActive, !sleeping else { return }
+        updateLayout()
+    }
+
+    private func updateLayout() {
+        guard sessionActive, !sleeping else {
+            statusMessage = "Menu bar display paused."
+            return
+        }
         guard AXIsProcessTrusted() else {
             statusMessage = "Open Accessibility Settings and enable ContextBar so it can find space in the menu bar."
             return

@@ -58,11 +58,6 @@ final class ModifierMonitor: NSObject {
         statusDidChange?()
     }
 
-    func requestInputMonitoring() {
-        _ = CGRequestListenEventAccess()
-        refreshPermission()
-    }
-
     private func attach() {
         let mask = CGEventMask(1) << CGEventType.flagsChanged.rawValue
         let context = Unmanaged.passUnretained(self).toOpaque()

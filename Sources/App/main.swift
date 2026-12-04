@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import CoreGraphics
 import TrackpadInput
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -11,6 +12,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var selection: Int?
     private var trackpadStatus = ""
     private var settingsHint = ""
+    private var lastPermissionCheck: Date?
     private let topPercentageKey = "topTrackpadPercentage"
     private let firstLaunchKey = "hasShownStartupPanel"
 
@@ -76,9 +78,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                                  inputMonitoringAction: #selector(requestInputMonitoring),
                                                  refreshAction: #selector(refresh))
         startupPanel = panel
-        panel.orderFrontRegardless()
-        updateStartupPanel()
-        overlay?.invalidate()
+        panel.makeKeyAndOrderFront(nil)
+        recheckPermissions()
     }
 
     private func updateStartupPanel() {
@@ -92,8 +93,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             lines.append(settingsHint)
         }
         startupPanel.showStatus(lines.joined(separator: "\n\n"),
-                                needsAccessibility: overlay != nil && !AXIsProcessTrusted(),
-                                canRequestInputMonitoring: overlay != nil && modifierMonitor.canRequestInputMonitoring)
+                                accessibilityGranted: AXIsProcessTrusted(),
+                                inputMonitoringGranted: CGPreflightListenEventAccess(),
+                                canRequestInputMonitoring: modifierMonitor.canRequestInputMonitoring,
+                                checkedAt: lastPermissionCheck)
     }
 
     private var topPercentage: Int {
@@ -148,29 +151,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func requestAccessibility() {
+        openPrivacySettings(.accessibility)
         if !AXIsProcessTrusted() {
             let prompt = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
             _ = AXIsProcessTrustedWithOptions(prompt)
         }
-        openPrivacySettings(.accessibility)
     }
 
     @objc private func requestInputMonitoring() {
-        modifierMonitor.requestInputMonitoring()
         openPrivacySettings(.inputMonitoring)
+        if !CGPreflightListenEventAccess() {
+            _ = CGRequestListenEventAccess()
+        }
     }
 
-    private func openPrivacySettings(_ settings: PrivacySettings) {
+    @discardableResult
+    private func openPrivacySettings(_ settings: PrivacySettings) -> Bool {
+        startupPanel?.orderOut(nil)
         let opened = settings.open()
         settingsHint = opened ? "Find ContextBar under " + settings.manualPath
             : "Open this page manually: " + settings.manualPath
-        updateStartupPanel()
+        if !opened {
+            showStartupPanel()
+        }
+        return opened
     }
 
     @objc private func refresh() {
         settingsHint = ""
+        recheckPermissions()
+    }
+
+    private func recheckPermissions() {
         modifierMonitor.refreshPermission()
-        overlay?.invalidate()
+        overlay?.refreshNow()
+        lastPermissionCheck = Date()
+        updateStartupPanel()
     }
 
     private func runSmokeTest(markerPath: String) {
@@ -180,12 +196,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                   self.statusItem.menu?.items.first?.action == #selector(self.showStartupPanel),
                   self.overlay != nil
             else { exit(EXIT_FAILURE) }
-            guard PrivacySettings.accessibility.openPane(), PrivacySettings.inputMonitoring.openPane() else {
-                fputs("macOS rejected a permission settings URL.\n", stderr)
+            let previousCheck = self.lastPermissionCheck
+            self.refresh()
+            guard self.lastPermissionCheck != previousCheck,
+                  self.startupPanel?.permissionStatusText.contains("Last checked:") == true
+            else {
+                fputs("Refresh did not update the permissions status.\n", stderr)
                 exit(EXIT_FAILURE)
             }
+
+            for settings in [PrivacySettings.accessibility, .inputMonitoring] {
+                self.startupPanel?.makeKeyAndOrderFront(nil)
+                guard self.openPrivacySettings(settings), self.startupPanel?.isVisible == false else {
+                    fputs("Settings navigation did not open or left the status window visible.\n", stderr)
+                    exit(EXIT_FAILURE)
+                }
+            }
             do {
-                try Data("ContextBar launched through Launch Services\nmacOS accepted both permission settings URLs\n".utf8)
+                try Data("ContextBar launched through Launch Services\nRefresh updated permission status\nBoth settings actions opened and hid the status panel\n".utf8)
                     .write(to: URL(fileURLWithPath: markerPath), options: .atomic)
                 NSApp.terminate(nil)
             } catch {
