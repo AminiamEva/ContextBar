@@ -31,13 +31,10 @@ final class MenuBarOverlay: NSObject {
         }
     }
 
-    static let controls = [
-        ("speaker.wave.2", "Volume"),
-        ("sun.max", "Brightness"),
-        ("playpause", "Playback"),
-        ("rectangle.on.rectangle", "Windows"),
-        ("clipboard", "Clipboard")
-    ]
+    private var displayedActions: [BarAction] = []
+
+    var trackpadControlCount: Int { timelineEnabled ? 1 : displayedActions.count }
+    var actionInvoked: ((BarAction) -> Void)?
 
     init(anchor: NSStatusBarButton) {
         self.anchor = anchor
@@ -118,6 +115,7 @@ final class MenuBarOverlay: NSObject {
     private func hideStrip() {
         panels.forEach { $0.orderOut(nil) }
         timeline = nil
+        displayedActions.removeAll(keepingCapacity: true)
         timelineEnabled = false
         touchProgress = nil
         pointerProgress = nil
@@ -227,13 +225,17 @@ final class MenuBarOverlay: NSObject {
             }
         }
 
-        guard let layout = MenuBarGeometry.buttons(in: spans, count: Self.controls.count) else {
-            statusMessage = "There is not enough room in the menu bar for the strip."
-            return
+        let available = BarActions.context(for: frontmost) + BarActions.system()
+        for count in stride(from: min(5, available.count), through: 1, by: -1) {
+            if let layout = MenuBarGeometry.buttons(in: spans, count: count) {
+                displayedActions = Array(available.prefix(count))
+                show(layout, progress: nil)
+                statusMessage = previewTimeline ? "There is not enough room for a timeline."
+                    : "Click a menu bar control, or open the ContextBar menu for more actions."
+                return
+            }
         }
-        show(layout, progress: nil)
-        statusMessage = previewTimeline ? "There is not enough room for a timeline."
-            : "The menu bar strip is visible."
+        statusMessage = "There is not enough room for inline controls. Open the ContextBar menu for actions."
     }
 
     private func makePanel() -> NSPanel {
@@ -255,25 +257,29 @@ final class MenuBarOverlay: NSObject {
         for (index, slice) in layout.slices.enumerated() {
             if index == panels.count { panels.append(makePanel()) }
             let firstControl: Int
-            let controls: [(String, String)]
+            let controls: [BarAction]
             if progress == nil {
-                let unit = layout.logicalWidth / CGFloat(Self.controls.count)
+                let unit = layout.logicalWidth / CGFloat(displayedActions.count)
                 firstControl = Int((slice.logicalStart / unit).rounded())
                 let count = Int((slice.frame.width / unit).rounded())
-                controls = Array(Self.controls[firstControl..<(firstControl + count)])
+                controls = Array(displayedActions[firstControl..<(firstControl + count)])
             } else {
                 firstControl = 0
                 controls = []
             }
             let view = StripSegmentView(slice: slice, logicalWidth: layout.logicalWidth,
                                         firstControl: firstControl, controls: controls, progress: progress)
+            view.actionInvoked = { [weak self] action in
+                guard let self, self.layoutVersion == version else { return }
+                self.actionInvoked?(action)
+            }
             view.pointerMoved = { [weak self] x, commit in
                 guard let self, self.layoutVersion == version, self.timelineEnabled else { return }
                 self.movePointer(in: layout, x: x, commit: commit)
             }
             segments.append(view)
             let panel = panels[index]
-            panel.ignoresMouseEvents = progress == nil
+            panel.ignoresMouseEvents = false
             panel.setFrame(slice.frame, display: false)
             panel.contentView = view
             panel.orderFrontRegardless()

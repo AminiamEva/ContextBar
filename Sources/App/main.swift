@@ -3,13 +3,14 @@ import ApplicationServices
 import CoreGraphics
 import TrackpadInput
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
-    private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+    private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private var overlay: MenuBarOverlay?
     private let modifierMonitor = ModifierMonitor()
     private let touchBackend = MultitouchBackend()
     private var startupPanel: StartupPanel?
-    private var selection: Int?
+    private var dynamicMenuItems: [NSMenuItem] = []
+    private var menuActions: [BarAction] = []
     private var trackpadStatus = ""
     private var settingsHint = ""
     private var lastPermissionCheck: Date?
@@ -29,6 +30,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             button.toolTip = "ContextBar"
 
             let menu = NSMenu()
+            menu.delegate = self
             let status = menu.addItem(withTitle: "Status…", action: #selector(showStartupPanel), keyEquivalent: "")
             status.target = self
             let range = menu.addItem(withTitle: "Trackpad Top Edge", action: nil, keyEquivalent: "")
@@ -49,6 +51,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             statusItem.menu = menu
 
             overlay = MenuBarOverlay(anchor: button)
+            overlay?.actionInvoked = { [weak self] action in self?.perform(action) }
             modifierMonitor.optionDidChange = { [weak self] down in
                 self?.optionChanged(down)
             }
@@ -65,7 +68,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
 
-        if !UserDefaults.standard.bool(forKey: firstLaunchKey) {
+        if !UserDefaults.standard.bool(forKey: firstLaunchKey), !AXIsProcessTrusted() {
             UserDefaults.standard.set(true, forKey: firstLaunchKey)
             showStartupPanel()
         }
@@ -123,21 +126,58 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         sender.menu?.items.forEach { $0.state = $0 === sender ? .on : .off }
     }
 
+    func menuWillOpen(_ menu: NSMenu) {
+        dynamicMenuItems.forEach { menu.removeItem($0) }
+        dynamicMenuItems.removeAll(keepingCapacity: true)
+        let app = NSWorkspace.shared.frontmostApplication
+        let context = BarActions.context(for: app)
+        let system = BarActions.system()
+        menuActions = context + system
+        for (index, action) in menuActions.enumerated() {
+            if index == 0 || index == context.count {
+                let heading = index < context.count ? app?.localizedName ?? "Current App" : "System"
+                let item = NSMenuItem(title: heading, action: nil, keyEquivalent: "")
+                item.isEnabled = false
+                appendMenuItem(item, to: menu)
+            }
+            let item = NSMenuItem(title: action.title, action: #selector(invokeMenuAction(_:)), keyEquivalent: "")
+            item.target = self
+            item.tag = index
+            item.indentationLevel = 1
+            item.image = NSImage(systemSymbolName: action.symbol, accessibilityDescription: nil)
+            appendMenuItem(item, to: menu)
+        }
+        if !menuActions.isEmpty { appendMenuItem(.separator(), to: menu) }
+    }
+
+    private func appendMenuItem(_ item: NSMenuItem, to menu: NSMenu) {
+        menu.insertItem(item, at: dynamicMenuItems.count)
+        dynamicMenuItems.append(item)
+    }
+
+    @objc private func invokeMenuAction(_ sender: NSMenuItem) {
+        guard menuActions.indices.contains(sender.tag) else { return }
+        perform(menuActions[sender.tag])
+    }
+
+    private func perform(_ action: BarAction) {
+        if !action.perform() {
+            settingsHint = "\(action.title) is unavailable in the current app or device."
+            showStartupPanel()
+        } else if action.id == "mute" {
+            overlay?.invalidate()
+        }
+    }
+
     private func optionChanged(_ down: Bool) {
         overlay?.setOptionDown(down)
-        selection = nil
-        updateStatusItem()
-        if down {
+        statusItem.button?.contentTintColor = down ? .controlAccentColor : nil
+        if down, let overlay, overlay.trackpadControlCount > 0 {
             let result = touchBackend.start(topFraction: Float(topPercentage) / 100,
-                                            controlCount: MenuBarOverlay.controls.count,
-                                            continuous: overlay?.usesContinuousInput == true) { [weak self] index, position in
+                                            controlCount: overlay.trackpadControlCount,
+                                            continuous: overlay.usesContinuousInput) { [weak self] index, position in
                 guard let self, self.modifierMonitor.optionDown else { return }
                 self.overlay?.setSelection(index, position: position)
-                let nextSelection = self.overlay?.usesContinuousInput == true ? nil : index
-                if self.selection != nextSelection {
-                    self.selection = nextSelection
-                    self.updateStatusItem()
-                }
             }
             switch result {
             case .listening:
@@ -151,20 +191,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         } else {
             touchBackend.stop()
+            trackpadStatus = down ? "Use the ContextBar menu when there is no inline strip." : ""
         }
         updateStartupPanel()
-    }
-
-    private func updateStatusItem() {
-        var symbol = modifierMonitor.optionDown ? "option" : "slider.horizontal.3"
-        var label = modifierMonitor.optionDown ? "ContextBar: Option held" : "ContextBar"
-        if let selection {
-            (symbol, label) = MenuBarOverlay.controls[selection]
-        }
-        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
-        statusItem.button?.image = image
-        statusItem.button?.title = image == nil ? "CB" : ""
-        statusItem.button?.toolTip = label
     }
 
     @objc private func requestAccessibility() {
@@ -210,7 +239,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         showStartupPanel()
         DispatchQueue.main.async {
             guard self.startupPanel?.isVisible == true, self.statusItem.button != nil,
-                  self.statusItem.menu?.items.first?.action == #selector(self.showStartupPanel),
+                  self.statusItem.menu?.items.contains(where: { $0.action == #selector(self.showStartupPanel) }) == true,
                   self.statusItem.menu?.items.contains(where: { $0.action == #selector(self.revealApplication) && $0.target === self }) == true,
                   self.statusItem.menu?.items.contains(where: { $0.action == #selector(self.toggleTimelinePreview(_:)) }) == true,
                   Bundle.main.bundleURL.pathExtension == "app",

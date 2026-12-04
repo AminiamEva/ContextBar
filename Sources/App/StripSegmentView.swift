@@ -6,34 +6,45 @@ final class StripSegmentView: NSView {
     private let slice: StripSlice
     private let logicalWidth: CGFloat
     private let firstControl: Int
-    private let images: [NSImageView]
+    private let buttons: [NSButton]
+    private let actions: [BarAction]
     private var currentProgress: CGFloat?
     private var pointerTracking = false
+    var actionInvoked: ((BarAction) -> Void)?
     var pointerMoved: ((CGFloat, Bool) -> Void)?
 
     init(slice: StripSlice, logicalWidth: CGFloat, firstControl: Int,
-         controls: [(String, String)], progress: CGFloat?) {
+         controls: [BarAction], progress: CGFloat?) {
         self.slice = slice
         self.logicalWidth = logicalWidth
         self.firstControl = firstControl
         self.currentProgress = progress
-        images = controls.map { symbol, label in
-            let view = NSImageView()
-            view.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)?
+        actions = controls
+        buttons = controls.enumerated().map { index, action in
+            let button = StripButton()
+            button.title = ""
+            button.isBordered = false
+            button.image = NSImage(systemSymbolName: action.symbol, accessibilityDescription: action.title)?
                 .withSymbolConfiguration(.init(pointSize: 13, weight: .medium))
-            view.imageScaling = .scaleNone
-            view.toolTip = label
-            return view
+            button.imageScaling = .scaleNone
+            button.toolTip = action.title
+            button.setAccessibilityLabel(action.title)
+            button.tag = index
+            return button
         }
         super.init(frame: CGRect(origin: .zero, size: slice.frame.size))
-        images.forEach { addSubview($0) }
+        buttons.forEach { button in
+            button.target = self
+            button.action = #selector(invoke(_:))
+            addSubview(button)
+        }
         toolTip = progress == nil ? nil : "Playback position"
     }
 
     required init?(coder: NSCoder) { nil }
 
     func setSelection(_ index: Int?, optionDown: Bool) {
-        for (offset, icon) in images.enumerated() {
+        for (offset, icon) in buttons.enumerated() {
             icon.contentTintColor = index == firstControl + offset ? .controlAccentColor
                 : optionDown ? .labelColor : .secondaryLabelColor
         }
@@ -47,9 +58,9 @@ final class StripSegmentView: NSView {
 
     override func layout() {
         super.layout()
-        guard !images.isEmpty else { return }
-        let width = bounds.width / CGFloat(images.count)
-        for (index, icon) in images.enumerated() {
+        guard !buttons.isEmpty else { return }
+        let width = bounds.width / CGFloat(buttons.count)
+        for (index, icon) in buttons.enumerated() {
             icon.frame = CGRect(x: CGFloat(index) * width, y: 0, width: width, height: bounds.height)
         }
     }
@@ -59,9 +70,9 @@ final class StripSegmentView: NSView {
         if let currentProgress {
             drawTimeline(currentProgress)
         } else {
-            let width = bounds.width / CGFloat(max(1, images.count))
+            let width = bounds.width / CGFloat(max(1, buttons.count))
             NSColor.labelColor.withAlphaComponent(0.055).setFill()
-            for index in images.indices {
+            for index in buttons.indices {
                 let cell = CGRect(x: CGFloat(index) * width, y: 0, width: width, height: bounds.height)
                 NSBezierPath(roundedRect: cell.insetBy(dx: 1.5, dy: 3), xRadius: 5, yRadius: 5).fill()
             }
@@ -85,6 +96,10 @@ final class StripSegmentView: NSView {
         NSBezierPath(ovalIn: CGRect(x: thumbX - 3, y: bounds.midY - 3, width: 6, height: 6)).fill()
     }
 
+    @objc private func invoke(_ sender: NSButton) {
+        actionInvoked?(actions[sender.tag])
+    }
+
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { currentProgress != nil }
 
     override func mouseDown(with event: NSEvent) {
@@ -105,4 +120,9 @@ final class StripSegmentView: NSView {
         guard pointerTracking, let window else { return }
         pointerMoved?(window.convertPoint(toScreen: event.locationInWindow).x, commit)
     }
+}
+
+
+private final class StripButton: NSButton {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
