@@ -257,7 +257,7 @@ final class MenuBarOverlay: NSObject {
     }
 
     private func refreshSelection() {
-        segments.forEach { $0.setSelection(selection, optionDown: optionDown) }
+        segments.forEach { $0.setSelection(selection) }
         for item in compactButtons where item.isVisible {
             guard let button = item.button else { continue }
             button.contentTintColor = button.tag == selection ? .controlAccentColor : nil

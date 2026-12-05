@@ -10,7 +10,6 @@ final class StripSegmentView: NSView {
     private var buttons: [StripButton] = []
     private var actions: [BarAction] = []
     private var currentProgress: CGFloat?
-    private var activeControl: Int?
     private var pointerTracking = false
     private var pointerInside = false
     private var tracking: NSTrackingArea?
@@ -32,16 +31,9 @@ final class StripSegmentView: NSView {
 
     required init?(coder: NSCoder) { nil }
 
-    func setSelection(_ index: Int?, optionDown: Bool) {
-        let active = index.map { $0 - firstControl }
-        if activeControl != active {
-            activeControl = active
-            if !buttons.isEmpty { needsDisplay = true }
-        }
-        for (offset, icon) in buttons.enumerated() {
-            let tint: NSColor = index == firstControl + offset ? .controlAccentColor
-                : optionDown ? .labelColor : .secondaryLabelColor
-            if icon.contentTintColor != tint { icon.contentTintColor = tint }
+    func setSelection(_ index: Int?) {
+        for (offset, button) in buttons.enumerated() {
+            button.isTrackpadSelected = index == firstControl + offset
         }
     }
 
@@ -69,6 +61,7 @@ final class StripSegmentView: NSView {
                 button.action = #selector(invoke(_:))
                 button.isBordered = false
                 button.imageScaling = .scaleNone
+                button.contentTintColor = StripPalette.ink
                 button.wantsLayer = true
                 button.presentStripAction(action, replacing: nil, size: pointSize, animate: false)
                 buttons.append(button)
@@ -102,33 +95,25 @@ final class StripSegmentView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
-        if let currentProgress {
-            drawTimeline(currentProgress)
-        } else {
-            let width = bounds.width / CGFloat(max(1, buttons.count))
-            for index in buttons.indices {
-                let tint = activeControl == index ? NSColor.controlAccentColor.withAlphaComponent(0.22)
-                    : NSColor.labelColor.withAlphaComponent(0.085)
-                tint.setFill()
-                let cell = CGRect(x: CGFloat(index) * width, y: 0, width: width, height: bounds.height)
-                NSBezierPath(roundedRect: cell.insetBy(dx: 2, dy: 2), xRadius: 6, yRadius: 6).fill()
-            }
-        }
+        if let currentProgress { drawTimeline(currentProgress) }
     }
 
     private func drawTimeline(_ fraction: CGFloat) {
+        let tray = CGRect(x: bounds.minX, y: bounds.midY - 7, width: bounds.width, height: 14)
+        StripPalette.surface.setFill()
+        NSBezierPath(roundedRect: tray, xRadius: 5, yRadius: 5).fill()
         let track = CGRect(x: -slice.logicalStart, y: bounds.midY - 2, width: logicalWidth, height: 4)
         let path = NSBezierPath(roundedRect: track, xRadius: 2, yRadius: 2)
         NSGraphicsContext.saveGraphicsState()
         path.addClip()
-        NSColor.labelColor.withAlphaComponent(0.19).setFill()
+        StripPalette.rail.setFill()
         track.fill()
         let position = track.minX + fraction * track.width
-        NSColor.controlAccentColor.setFill()
+        StripPalette.ink.setFill()
         CGRect(x: track.minX, y: track.minY, width: position - track.minX, height: track.height).fill()
         NSGraphicsContext.restoreGraphicsState()
 
-        NSColor.controlAccentColor.setFill()
+        StripPalette.ink.setFill()
         let radius: CGFloat = pointerTracking ? 5.5 : pointerInside ? 4.5 : 3
         let thumbX = min(track.maxX - radius, max(track.minX + radius, position))
         NSBezierPath(ovalIn: CGRect(x: thumbX - radius, y: bounds.midY - radius,
@@ -192,7 +177,22 @@ final class StripSegmentView: NSView {
 }
 
 
+// The overlay sits over the desktop, where the wallpaper can be lighter than the app’s appearance.
+enum StripPalette {
+    static let ink = NSColor(srgbRed: 0.09, green: 0.10, blue: 0.11, alpha: 1)
+    static let surface = NSColor(srgbRed: 0.92, green: 0.91, blue: 0.93, alpha: 1)
+    static let outline = NSColor(srgbRed: 0.69, green: 0.68, blue: 0.73, alpha: 1)
+    static let hover = NSColor(srgbRed: 0.86, green: 0.85, blue: 0.89, alpha: 1)
+    static let selected = NSColor(srgbRed: 0.80, green: 0.85, blue: 0.94, alpha: 1)
+    static let pressed = NSColor(srgbRed: 0.73, green: 0.78, blue: 0.89, alpha: 1)
+    static let rail = NSColor(srgbRed: 0.45, green: 0.45, blue: 0.51, alpha: 1)
+}
+
 private final class StripButton: NSButton {
+    var isTrackpadSelected = false {
+        didSet { if oldValue != isTrackpadSelected { needsDisplay = true } }
+    }
+
     private var tracking: NSTrackingArea?
     private var hovering = false
     private var pressing = false
@@ -228,12 +228,15 @@ private final class StripButton: NSButton {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        if hovering || pressing {
-            let color = pressing ? NSColor.controlAccentColor.withAlphaComponent(0.31)
-                : NSColor.labelColor.withAlphaComponent(0.12)
-            color.setFill()
-            NSBezierPath(roundedRect: bounds.insetBy(dx: 2, dy: 2), xRadius: 6, yRadius: 6).fill()
-        }
+        let fill = pressing ? StripPalette.pressed
+            : isTrackpadSelected ? StripPalette.selected
+            : hovering ? StripPalette.hover : StripPalette.surface
+        let background = NSBezierPath(roundedRect: bounds.insetBy(dx: 2, dy: 2), xRadius: 6, yRadius: 6)
+        fill.setFill()
+        background.fill()
+        StripPalette.outline.setStroke()
+        background.lineWidth = 0.7
+        background.stroke()
         super.draw(dirtyRect)
     }
 }
@@ -262,5 +265,12 @@ extension NSButton {
 
         image = action.icon(size: size, weight: .medium)
         title = image == nil ? String(action.title.prefix(2)) : ""
+        if self is StripButton {
+            if let image {
+                image.isTemplate = true
+            } else {
+                attributedTitle = NSAttributedString(string: title, attributes: [.foregroundColor: StripPalette.ink])
+            }
+        }
     }
 }

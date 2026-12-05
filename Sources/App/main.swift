@@ -778,11 +778,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         let window = NSPanel(contentRect: slice.frame, styleMask: [.borderless, .nonactivatingPanel],
                              backing: .buffered, defer: false)
         window.contentView = segment
+        segment.appearance = NSAppearance(named: .darkAqua)
+        segment.setSelection(1)
         segment.actionInvoked = { [weak self] in self?.perform($0) }
         let buttons = segment.subviews.compactMap { $0 as? NSButton }
         segment.layoutSubtreeIfNeeded()
         guard buttons.count == 2, buttons.allSatisfy({ button in
             (button.image != nil || !button.title.isEmpty) &&
+            button.contentTintColor == StripPalette.ink &&
             button.frame.midY == segment.bounds.midY &&
             segment.hitTest(NSPoint(x: button.frame.midX, y: button.frame.midY)) === button
         }) else { return false }
@@ -888,7 +891,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
                 }
             }
             do {
-                try Data("ContextBar launched through Launch Services with a frontmost normal Status window\nInline and compact buttons executed their actions; selected trackpad action executed\nSplit and compact buttons stayed visible during action and layout changes\nChromium commands matched actionable menu and editing contexts\nExperimental progress is off by default and media actions have contextual priority\nClick compatibility and split video timeline passed\nRefresh updated permission status\nBoth settings actions opened and hid the status panel\n".utf8)
+                try Data("ContextBar launched through Launch Services with a frontmost normal Status window\nInline controls retained dark glyphs in Dark Aqua and executed their actions; compact and trackpad actions executed\nSplit and compact buttons stayed visible during action and layout changes\nChromium commands matched actionable menu and editing contexts\nExperimental progress is off by default and media actions have contextual priority\nClick compatibility and split video timeline passed\nRefresh updated permission status\nBoth settings actions opened and hid the status panel\n".utf8)
                     .write(to: URL(fileURLWithPath: markerPath), options: .atomic)
                 NSApp.terminate(nil)
             } catch {
