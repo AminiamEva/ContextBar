@@ -88,7 +88,7 @@ final class MenuBarGeometryTests: XCTestCase {
     }
 
     func testCrowdedFinderLayoutDoesNotPackExtraButtonsAgainstSystemItems() throws {
-        let left = CGRect(x: 620, y: 0, width: 110, height: 34)
+        let left = CGRect(x: 620, y: 0, width: 105, height: 34)
         let right = CGRect(x: 930, y: 0, width: 360, height: 34)
         XCTAssertNil(MenuBarGeometry.buttons(in: [left, right], count: 7, requireSplit: true, maximumPerSide: 4))
         let layout = try XCTUnwrap(MenuBarGeometry.buttons(in: [left, right], count: 6,
