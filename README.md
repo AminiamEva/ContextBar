@@ -14,6 +14,10 @@ ContextBar 面向搭载 Apple Silicon 的 MacBook，在 macOS 菜单栏的空白
 
 浏览器命令优先使用当前窗口可访问的原生工具栏按钮，再使用应用菜单中的同名命令。可用操作随应用、窗口和选中内容变化。**Status…** 的 **Last action** 显示最近一次操作已由应用或设备接受，或未能确认结果。该状态可以帮助区分控件是否收到操作和应用界面是否真的发生变化。
 
+## Edge 网页音视频
+
+将 ContextBar.app 移入「应用程序」后，从常驻菜单选择 **Set Up Edge Media…**。在 Edge 打开 `edge://extensions`，开启 **Developer mode**，点 **Load unpacked**，选择 Finder 显示的 **EdgeMedia** 文件夹，然后重新加载播放页。扩展从网页的音频和视频元素读取播放进度，通过 Edge 的本地消息接口与此 Mac 上的 ContextBar 通信。它只发送时间、时长、播放状态和一个随机播放标识。无固定时长的直播以及网页未公开的播放器不会生成可跳转进度条。
+
 ## 安装
 
 在仓库的 Actions 页面打开成功的 **macOS arm64** 运行，下载 **ContextBar-arm64** 产物。解压 Actions 的下载文件，再解压里面的 `ContextBar-arm64.zip`，将 `ContextBar.app` 移至「应用程序」。标签构建将同一个 ZIP 附在 GitHub Release 中。

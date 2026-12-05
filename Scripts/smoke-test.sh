@@ -16,6 +16,7 @@ ditto -x -k "$archive" "$temporary_dir"
 app="$temporary_dir/ContextBar.app"
 marker="$temporary_dir/launch-result"
 codesign --verify --deep --strict --verbose=2 "$app"
+python3 "$(dirname "$0")/smoke-browser-media.py" "$app"
 open -n -W "$app" --args --smoke-test "$marker" &
 launcher_pid=$!
 
