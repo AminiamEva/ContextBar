@@ -8,9 +8,36 @@ enum AppUpdates {
     private static let repository = "AminiamEva/ContextBar"
     private static let archiveName = "ContextBar-arm64.zip"
     private static let sizeLimit = 32 * 1024 * 1024
-    private static let checkInterval: TimeInterval = 6 * 60 * 60
     private static let lastCheckKey = "lastAutomaticUpdateCheck"
     static let automaticKey = "automaticallyInstallUpdates"
+
+    enum CheckFrequency: Int, CaseIterable {
+        case hourly = 1
+        case sixHours = 6
+        case daily = 24
+        case weekly = 168
+
+        var title: String {
+            switch self {
+            case .hourly: return "Every hour"
+            case .sixHours: return "Every 6 hours"
+            case .daily: return "Daily"
+            case .weekly: return "Weekly"
+            }
+        }
+
+        var interval: TimeInterval { TimeInterval(rawValue) * 3600 }
+    }
+
+    private static let frequencyKey = "automaticUpdateCheckHours"
+
+    static func checkFrequency(in defaults: UserDefaults = .standard) -> CheckFrequency {
+        CheckFrequency(rawValue: defaults.integer(forKey: frequencyKey)) ?? .sixHours
+    }
+
+    static func setCheckFrequency(_ frequency: CheckFrequency, in defaults: UserDefaults = .standard) {
+        defaults.set(frequency.rawValue, forKey: frequencyKey)
+    }
 
     struct Release: Codable {
         let tag_name: String
@@ -50,7 +77,11 @@ enum AppUpdates {
     }
 
     static var automatic: Bool {
-        UserDefaults.standard.object(forKey: automaticKey) as? Bool ?? true
+        isAutomaticEnabled(in: .standard)
+    }
+
+    private static func isAutomaticEnabled(in defaults: UserDefaults) -> Bool {
+        defaults.bool(forKey: automaticKey)
     }
 
     static var currentVersion: String {
@@ -64,15 +95,34 @@ enum AppUpdates {
 
     private static var manifest: URL { storage.appendingPathComponent("pending.json") }
 
-    static func shouldCheckAutomatically() -> Bool {
-        guard automatic else { return false }
-        guard let previous = UserDefaults.standard.object(forKey: lastCheckKey) as? Date
-        else { return true }
-        return Date().timeIntervalSince(previous) >= checkInterval
+    static func nextAutomaticCheck(now: Date = Date(), in defaults: UserDefaults = .standard) -> Date? {
+        guard isAutomaticEnabled(in: defaults) else { return nil }
+        guard let previous = defaults.object(forKey: lastCheckKey) as? Date, previous <= now else { return now }
+        return max(now, previous.addingTimeInterval(checkFrequency(in: defaults).interval))
     }
 
-    static func recordCheck() {
-        UserDefaults.standard.set(Date(), forKey: lastCheckKey)
+    static func recordCheck(at date: Date = Date(), in defaults: UserDefaults = .standard) {
+        defaults.set(date, forKey: lastCheckKey)
+    }
+
+    static func verifyCheckFrequency() -> Bool {
+        let suite = "io.github.aminiameva.contextbar.frequency-test.\(UUID())"
+        guard let defaults = UserDefaults(suiteName: suite) else { return false }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        guard checkFrequency(in: defaults) == .sixHours, nextAutomaticCheck(now: now, in: defaults) == nil
+        else { return false }
+        defaults.set(true, forKey: automaticKey)
+        guard nextAutomaticCheck(now: now, in: defaults) == now else { return false }
+        recordCheck(at: now.addingTimeInterval(-7200), in: defaults)
+        guard nextAutomaticCheck(now: now, in: defaults) == now.addingTimeInterval(4 * 3600) else { return false }
+        setCheckFrequency(.hourly, in: defaults)
+        guard nextAutomaticCheck(now: now, in: defaults) == now else { return false }
+        setCheckFrequency(.weekly, in: defaults)
+        guard checkFrequency(in: defaults) == .weekly,
+              nextAutomaticCheck(now: now, in: defaults) == now.addingTimeInterval(166 * 3600) else { return false }
+        defaults.set(false, forKey: automaticKey)
+        return nextAutomaticCheck(now: now, in: defaults) == nil
     }
 
     private static func versionParts(_ version: String) -> [Int]? {

@@ -16,7 +16,9 @@ If a permission looks enabled but **Status…** shows it as missing, check that 
 
 ## Updates
 
-ContextBar checks for updates in the background and installs verified releases when you quit. Use **Check for Updates… → Update and Restart** to install one immediately. You can disable automatic installs under **Settings… → Updates**.
+Updates are manual by default. Choose **Check for Updates… → Update and Restart** to install a verified update directly in ContextBar.
+
+For background updates, turn on **Install updates automatically** under **Settings… → Updates** and select a **Check frequency**. ContextBar checks every six hours by default when automatic updates are on and installs verified updates when you quit.
 
 ## Use ContextBar
 

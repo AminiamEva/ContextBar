@@ -16,6 +16,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     private var settingsWindow: NSWindow?
     private var updateTimer: Timer?
     private var updateStatusField: NSTextField?
+    private var updateFrequencyPopup: NSPopUpButton?
     private var updateBusy = false
     private var updateInstallerLaunched = false
     private var updateStatus = ""
@@ -130,13 +131,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             NSApp.terminate(nil)
             return
         }
-        let timer = Timer(timeInterval: 60 * 60, repeats: true) { [weak self] _ in
-            self?.checkAutomatically()
-        }
-        timer.tolerance = 300
-        updateTimer = timer
-        RunLoop.main.add(timer, forMode: .common)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in self?.checkAutomatically() }
+        scheduleAutomaticCheck(minimumDelay: 8)
 
         if CommandLine.arguments.contains("--show-status")
             || (!UserDefaults.standard.bool(forKey: firstLaunchKey) && !AXIsProcessTrusted()) {
@@ -152,9 +147,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         }
     }
 
-    private func checkAutomatically() {
-        guard AppUpdates.shouldCheckAutomatically() else { return }
-        performUpdateCheck(manually: false)
+    private func scheduleAutomaticCheck(minimumDelay: TimeInterval = 0) {
+        updateTimer?.invalidate()
+        updateTimer = nil
+        guard !updateBusy, !updateInstallerLaunched, let checkAt = AppUpdates.nextAutomaticCheck()
+        else { return }
+        let fireDate = max(checkAt, Date().addingTimeInterval(minimumDelay))
+        let timer = Timer(fire: fireDate, interval: 0, repeats: false) { [weak self] _ in
+            guard let self, AppUpdates.automatic else { return }
+            self.updateTimer = nil
+            self.performUpdateCheck(manually: false)
+        }
+        timer.tolerance = min(60, max(0, fireDate.timeIntervalSinceNow / 10))
+        updateTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
     }
 
     @objc private func checkForUpdates() {
@@ -168,11 +174,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         }
         guard !updateBusy, !updateInstallerLaunched else { return }
         updateBusy = true
+        updateTimer?.invalidate()
+        updateTimer = nil
         AppUpdates.recordCheck()
         showUpdateStatus("Checking for updates…")
         Task { @MainActor [weak self] in
             guard let self else { return }
-            defer { self.updateBusy = false }
+            defer {
+                self.updateBusy = false
+                self.scheduleAutomaticCheck()
+            }
             do {
                 guard let update = try await AppUpdates.check() else {
                     let message = "ContextBar \(AppUpdates.currentVersion) is up to date."
@@ -298,7 +309,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             return
         }
 
-        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 430, height: 253),
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 430, height: 285),
                               styleMask: [.titled, .closable], backing: .buffered, defer: false)
         window.title = "ContextBar Settings"
         window.isReleasedWhenClosed = false
@@ -315,12 +326,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         let automaticUpdate = NSButton(checkboxWithTitle: "Install updates automatically", target: self,
                                        action: #selector(toggleAutomaticUpdates(_:)))
         automaticUpdate.state = AppUpdates.automatic ? .on : .off
+        let frequency = NSPopUpButton(frame: .zero, pullsDown: false)
+        for choice in AppUpdates.CheckFrequency.allCases {
+            frequency.addItem(withTitle: choice.title)
+            frequency.menu?.items.last?.tag = choice.rawValue
+        }
+        frequency.select(frequency.itemArray.first { $0.tag == AppUpdates.checkFrequency().rawValue })
+        frequency.target = self
+        frequency.action = #selector(changeUpdateFrequency(_:))
+        frequency.setAccessibilityLabel("Check frequency")
+        frequency.isEnabled = AppUpdates.automatic
+        updateFrequencyPopup = frequency
+        let frequencyRow = NSStackView(views: [NSTextField(labelWithString: "Check frequency"), frequency])
+        frequencyRow.alignment = .centerY
+        frequencyRow.spacing = 12
         let check = NSButton(title: "Check for Updates…", target: self, action: #selector(checkForUpdates))
         let currentStatus = NSTextField(wrappingLabelWithString: updateStatus.isEmpty
                                         ? "Version \(AppUpdates.currentVersion)" : updateStatus)
         currentStatus.textColor = .secondaryLabelColor
         updateStatusField = currentStatus
-        let stack = NSStackView(views: [heading, checkbox, detail, updateHeading, automaticUpdate, check, currentStatus])
+        let stack = NSStackView(views: [heading, checkbox, detail, updateHeading, automaticUpdate, frequencyRow, check, currentStatus])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 9
@@ -342,7 +367,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
     @objc private func toggleAutomaticUpdates(_ item: NSButton) {
         UserDefaults.standard.set(item.state == .on, forKey: AppUpdates.automaticKey)
-        if item.state == .on { checkAutomatically() }
+        updateFrequencyPopup?.isEnabled = item.state == .on
+        scheduleAutomaticCheck()
+    }
+
+    @objc private func changeUpdateFrequency(_ sender: NSPopUpButton) {
+        guard let selected = sender.selectedItem, let frequency = AppUpdates.CheckFrequency(rawValue: selected.tag)
+        else { return }
+        AppUpdates.setCheckFrequency(frequency)
+        scheduleAutomaticCheck()
     }
 
     @objc private func toggleExperimentalProgress(_ item: NSButton) {
@@ -824,7 +857,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             let stableSplitPassed = self.overlay?.verifyUnchangedSplitReusesButtons() == true
             let chromiumPassed = BarActions.verifyChromiumCommandMatching()
             let priorityPassed = BarActions.verifyStripOrdering()
-            let updatePassed = AppUpdates.verifyReleaseSelection()
+            let updatePassed = AppUpdates.verifyReleaseSelection() && AppUpdates.verifyCheckFrequency()
             let settingsPassed = self.verifyExperimentalPreference()
             let pressPassed = TrackpadPressMonitor.verifyPressDispatch()
             let videoPassed = self.overlay?.verifyVideoTimelineContinuity() == true
