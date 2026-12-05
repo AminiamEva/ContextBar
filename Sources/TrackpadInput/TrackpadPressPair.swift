@@ -5,7 +5,7 @@ public struct TrackpadPressPair {
     public init() {}
 
     public mutating func begin(number: Int64) -> Bool {
-        guard self.number == nil, number > 0 else { return false }
+        guard self.number == nil, number >= 0 else { return false }
         self.number = number
         return true
     }

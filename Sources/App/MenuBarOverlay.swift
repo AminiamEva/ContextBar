@@ -404,8 +404,13 @@ final class MenuBarOverlay: NSObject {
                 return
             }
             if systemSlider == nil, !showsSystemControls, let player = MediaTimeline.find(in: frontmost), let progress = player.progress {
-                show(layout, progress: progress)
-                observeTimeline(player)
+                if let timeline, timeline.matches(player), displayedInlineLayout == layout {
+                    committedProgress = progress
+                    refreshProgress()
+                } else {
+                    show(layout, progress: progress)
+                    observeTimeline(player)
+                }
                 usingInline = true
                 statusMessage = "Playback timeline. Drag it to seek."
                 return
@@ -445,8 +450,11 @@ final class MenuBarOverlay: NSObject {
     private func observeTimeline(_ player: MediaTimeline) {
         timeline = player
         player.didChange = { [weak self, weak player] in
-            guard let self, let player, self.timeline === player, let progress = player.progress
-            else { return }
+            guard let self, let player, self.timeline === player else { return }
+            guard let progress = player.progress else {
+                self.invalidate()
+                return
+            }
             self.committedProgress = progress
             self.refreshProgress()
         }
@@ -582,6 +590,32 @@ final class MenuBarOverlay: NSObject {
               let button = segments[1].subviews.first as? NSButton else { return false }
         button.performClick(nil)
         return executed == right.id
+    }
+
+    func verifyVideoTimelineContinuity() -> Bool {
+        let spans = [CGRect(x: 20, y: 45, width: 80, height: 30),
+                     CGRect(x: 160, y: 45, width: 80, height: 30)]
+        guard let layout = MenuBarGeometry.timeline(in: spans, requireSplit: true) else { return false }
+        let originalCallback = sliderActionFinished
+        sliderActionFinished = nil
+        defer {
+            previewTimeline = false
+            sliderActionFinished = originalCallback
+            hideStrip()
+            refreshNow()
+        }
+        previewTimeline = true
+        show(layout, progress: 0.1)
+        movePointer(in: layout, x: spans[0].maxX, commit: false)
+        guard pointerProgress == 0.5 else { return false }
+        movePointer(in: layout, x: 130, commit: false)
+        guard pointerProgress == 0.5 else { return false }
+        movePointer(in: layout, x: spans[1].minX, commit: false)
+        guard pointerProgress == 0.5 else { return false }
+        movePointer(in: layout, x: spans[1].midX, commit: true)
+        return segments.count == 2 && committedProgress == 0.75 && pointerProgress == nil
+            && MediaTimeline.isPlaybackLabel("Seek slider") && MediaTimeline.isPlaybackLabel("Playback position")
+            && !MediaTimeline.isPlaybackLabel("Volume") && !MediaTimeline.isPlaybackLabel("Brightness")
     }
 
     private func showCompact(_ layout: StripLayout, progress: CGFloat?) {

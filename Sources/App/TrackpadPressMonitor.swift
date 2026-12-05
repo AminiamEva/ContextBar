@@ -9,6 +9,7 @@ final class TrackpadPressMonitor {
     private var buttons = TrackpadPressPair()
     private var armed = false
     private var drainTimer: Timer?
+    var acceptsUnmarkedPress = false
     var unverifiedPress: (() -> Void)?
     var pressEnded: (() -> Void)?
     var prepareAction: (() -> (() -> Void)?)?
@@ -68,24 +69,25 @@ final class TrackpadPressMonitor {
             }
             return false
         case .leftMouseDown:
-            let touch = event.getIntegerValueField(.mouseEventSubtype) == Int64(NSEvent.EventSubtype.touch.rawValue)
-            let number = event.getIntegerValueField(.mouseEventNumber)
             guard armed, !buttons.isPaired,
                   event.flags.contains(.maskAlternate),
                   event.flags.intersection([.maskCommand, .maskControl, .maskShift]).isEmpty else { return false }
-            guard touch, number > 0 else {
+            let appKitEvent = NSEvent(cgEvent: event)
+            let touch = event.getIntegerValueField(.mouseEventSubtype) == Int64(NSEvent.EventSubtype.touch.rawValue)
+                || appKitEvent?.subtype == .touch
+            guard touch || acceptsUnmarkedPress else {
                 DispatchQueue.main.async { [weak self] in self?.unverifiedPress?() }
                 return false
             }
-            guard let action = prepareAction?(), buttons.begin(number: number)
+            let number = eventNumber(event, appKitEvent: appKitEvent)
+            guard number >= 0, let action = prepareAction?(), buttons.begin(number: number)
             else { return false }
 
-            armed = false
             watchForLostRelease()
             DispatchQueue.main.async { action() }
             return true
         case .leftMouseUp, .leftMouseDragged:
-            let number = event.getIntegerValueField(.mouseEventNumber)
+            let number = eventNumber(event)
             if type == .leftMouseDragged { return buttons.matches(number: number) }
             guard buttons.end(number: number) else { return false }
             drainTimer?.invalidate()
@@ -101,6 +103,35 @@ final class TrackpadPressMonitor {
         default:
             return false
         }
+    }
+
+    static func verifyPressDispatch() -> Bool {
+        let monitor = TrackpadPressMonitor()
+        guard let down = CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown,
+                                 mouseCursorPosition: .zero, mouseButton: .left),
+              let up = CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp,
+                               mouseCursorPosition: .zero, mouseButton: .left) else { return false }
+        down.flags = .maskAlternate
+        down.setIntegerValueField(.mouseEventNumber, value: 41)
+        up.setIntegerValueField(.mouseEventNumber, value: 41)
+        var preparations = 0
+        monitor.prepareAction = {
+            preparations += 1
+            return {}
+        }
+        monitor.armed = true
+        guard !monitor.consume(type: .leftMouseDown, event: down), preparations == 0 else { return false }
+        monitor.acceptsUnmarkedPress = true
+        return monitor.consume(type: .leftMouseDown, event: down)
+            && monitor.consume(type: .leftMouseUp, event: up)
+            && preparations == 1
+    }
+
+    private func eventNumber(_ event: CGEvent, appKitEvent: NSEvent? = nil) -> Int64 {
+        let quartzNumber = event.getIntegerValueField(.mouseEventNumber)
+        if quartzNumber > 0 { return quartzNumber }
+        return appKitEvent.map { Int64($0.eventNumber) }
+            ?? NSEvent(cgEvent: event).map { Int64($0.eventNumber) } ?? quartzNumber
     }
 
     private func watchForLostRelease() {

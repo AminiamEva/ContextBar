@@ -24,6 +24,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     private var lastPermissionCheck: Date?
     private var lastSettingsLaunch: (PrivacySettings, TimeInterval)?
     private var restarting = false
+    private let compatibleClickKey = "allowUnmarkedTrackpadClick"
     private let topPercentageKey = "topTrackpadPercentage"
     private let hideInlineKey = "hideInlineControls"
     private let firstLaunchKey = "hasShownStartupPanel"
@@ -53,6 +54,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
                 item.state = percentage == topPercentage ? .on : .off
             }
             range.submenu = percentages
+            let compatibility = menu.addItem(withTitle: "Trackpad Click Compatibility",
+                                             action: #selector(toggleTrackpadClickCompatibility(_:)), keyEquivalent: "")
+            compatibility.target = self
+            pressMonitor.acceptsUnmarkedPress = UserDefaults.standard.bool(forKey: compatibleClickKey)
+            compatibility.state = pressMonitor.acceptsUnmarkedPress ? .on : .off
             let inline = menu.addItem(withTitle: "Show Inline Controls", action: #selector(toggleInline(_:)), keyEquivalent: "")
             inline.target = self
             inline.state = UserDefaults.standard.bool(forKey: hideInlineKey) ? .off : .on
@@ -77,7 +83,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             pressMonitor.prepareAction = { [weak self] in self?.prepareTrackpadPress() }
             pressMonitor.unverifiedPress = { [weak self] in
                 guard let self, self.modifierMonitor.optionDown, self.touchBackend.hasRecentContact else { return }
-                self.trackpadStatus = "A click arrived without a trackpad marker. The click was passed through."
+                self.trackpadStatus = "macOS did not mark the click as trackpad input. Try Trackpad Click Compatibility in the ContextBar menu."
                 self.updateStartupPanel()
             }
             pressMonitor.pressEnded = { [weak self] in self?.overlay?.finishTrackpadDrag() }
@@ -165,6 +171,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         let preview = item.state != .on
         item.state = preview ? .on : .off
         overlay?.setPreviewTimeline(preview)
+    }
+
+    @objc private func toggleTrackpadClickCompatibility(_ item: NSMenuItem) {
+        pressMonitor.acceptsUnmarkedPress.toggle()
+        item.state = pressMonitor.acceptsUnmarkedPress ? .on : .off
+        UserDefaults.standard.set(pressMonitor.acceptsUnmarkedPress, forKey: compatibleClickKey)
     }
 
     @objc private func toggleInline(_ item: NSMenuItem) {
@@ -380,7 +392,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
                 trackpadStatus = "Touch detected. macOS did not enable trackpad click handling."
             }
         } else if position == nil {
-            clearConfirmation()
+            touchTimeout?.invalidate()
+            touchTimeout = nil
             trackpadStatus = touched ? "Touch detected. Start with one finger at the top edge."
                 : "Touch released. Start a new selection at the top edge."
         }
@@ -418,13 +431,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     }
 
     private func prepareTrackpadPress() -> (() -> Void)? {
-        guard modifierMonitor.optionDown, touchBackend.hasRecentContact,
-              let action = overlay?.selectedAction(), touchConfirmation.confirm()
-        else { return nil }
+        guard modifierMonitor.optionDown, let contact = touchBackend.currentSelection, let overlay else { return nil }
+        overlay.setSelection(contact.index, position: contact.position)
+        touchConfirmation.updateContact(present: true)
+        guard let action = overlay.selectedAction(), touchConfirmation.confirm() else { return nil }
 
         return { [weak self] in
             guard let self else { return }
-            self.clearConfirmation()
+            self.watchForLostTouch()
             action()
             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
             self.trackpadStatus = "Lift your finger to make another selection."
@@ -563,8 +577,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             let inlinePassed = self.verifyInlineButtonDispatch()
             let stableSplitPassed = self.overlay?.verifyUnchangedSplitReusesButtons() == true
             let chromiumPassed = BarActions.verifyChromiumCommandMatching()
-            guard compactPassed, inlinePassed, stableSplitPassed, chromiumPassed else {
-                let reason = "Control actions: compact and selected trackpad=\(compactPassed), inline=\(inlinePassed), stable split=\(stableSplitPassed), Chromium commands=\(chromiumPassed)."
+            let pressPassed = TrackpadPressMonitor.verifyPressDispatch()
+            let videoPassed = self.overlay?.verifyVideoTimelineContinuity() == true
+            guard compactPassed, inlinePassed, stableSplitPassed, chromiumPassed, pressPassed, videoPassed else {
+                let reason = "Control actions: compact and selected trackpad=\(compactPassed), inline=\(inlinePassed), stable split=\(stableSplitPassed), Chromium commands=\(chromiumPassed), press compatibility=\(pressPassed), video timeline=\(videoPassed)."
                 try? Data(reason.utf8).write(to: URL(fileURLWithPath: markerPath + ".error"))
                 exit(EXIT_FAILURE)
             }
@@ -585,7 +601,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
                 }
             }
             do {
-                try Data("ContextBar launched through Launch Services with a frontmost normal Status window\nInline and compact buttons executed their actions; selected trackpad action executed\nUnchanged split retained both views and executed the updated action\nChromium commands matched actionable menu and editing contexts\nRefresh updated permission status\nBoth settings actions opened and hid the status panel\n".utf8)
+                try Data("ContextBar launched through Launch Services with a frontmost normal Status window\nInline and compact buttons executed their actions; selected trackpad action executed\nUnchanged split retained both views and executed the updated action\nChromium commands matched actionable menu and editing contexts\nClick compatibility and split video timeline passed\nRefresh updated permission status\nBoth settings actions opened and hid the status panel\n".utf8)
                     .write(to: URL(fileURLWithPath: markerPath), options: .atomic)
                 NSApp.terminate(nil)
             } catch {

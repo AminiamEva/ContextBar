@@ -22,6 +22,11 @@ public final class MultitouchBackend {
         activeDevice != nil && frameReceiver.hasRecentContact
     }
 
+    public var currentSelection: (index: Int, position: Float)? {
+        guard activeDevice != nil else { return nil }
+        return frameReceiver.currentSelection
+    }
+
     deinit { stop() }
 
     public func start(topFraction: Float, controlCount: Int, continuous: Bool,
@@ -133,6 +138,15 @@ private final class FrameReceiver {
         defer { lock.unlock() }
         guard let lastContactFrame, onPosition != nil else { return false }
         return ProcessInfo.processInfo.systemUptime - lastContactFrame < 0.45
+    }
+
+    var currentSelection: (index: Int, position: Float)? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard onPosition != nil, let lastContactFrame,
+              ProcessInfo.processInfo.systemUptime - lastContactFrame < 0.45,
+              let index = tracking.selection, let position = tracking.position else { return nil }
+        return (index, position)
     }
 
     func begin(topFraction: Float, controlCount: Int, continuous: Bool,

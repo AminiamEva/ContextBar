@@ -15,7 +15,8 @@ final class FocusObserver {
         let context = Unmanaged.passUnretained(self).toOpaque()
         let window = AXObserverAddNotification(observer, application, kAXFocusedWindowChangedNotification as CFString, context)
         let element = AXObserverAddNotification(observer, application, kAXFocusedUIElementChangedNotification as CFString, context)
-        guard window == .success || element == .success else { return }
+        let page = AXObserverAddNotification(observer, application, "AXLoadComplete" as CFString, context)
+        guard window == .success || element == .success || page == .success else { return }
         self.observer = observer
         CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
     }
