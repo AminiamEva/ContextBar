@@ -14,6 +14,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     private var touchConfirmation = TouchConfirmation()
     private var touchTimeout: Timer?
     private var settingsWindow: NSWindow?
+    private var updateTimer: Timer?
+    private var updateStatusField: NSTextField?
+    private var updateBusy = false
+    private var updateInstallerLaunched = false
+    private var updateStatus = ""
     private let experimentalProgressKey = "experimentalProgressControls"
     private var experimentalProgressEnabled: Bool { UserDefaults.standard.bool(forKey: experimentalProgressKey) }
     private var startupPanel: StartupPanel?
@@ -50,6 +55,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             status.target = self
             let settings = menu.addItem(withTitle: "Settings…", action: #selector(showSettings), keyEquivalent: ",")
             settings.target = self
+            let updates = menu.addItem(withTitle: "Check for Updates…", action: #selector(checkForUpdates), keyEquivalent: "")
+            updates.target = self
             let range = menu.addItem(withTitle: "Trackpad Top Edge", action: nil, keyEquivalent: "")
             let percentages = NSMenu()
             for percentage in [10, 11, 12, 15, 20] {
@@ -116,11 +123,118 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             return
         }
 
+        let installerError = AppUpdates.takeInstallerError()
+        if let installerError { updateStatus = installerError }
+        if installerError == nil, AppUpdates.automatic, AppUpdates.pending() != nil,
+           !CommandLine.arguments.contains("--show-status"), startUpdateInstaller(relaunch: true) {
+            NSApp.terminate(nil)
+            return
+        }
+        let timer = Timer(timeInterval: 60 * 60, repeats: true) { [weak self] _ in
+            self?.checkAutomatically()
+        }
+        timer.tolerance = 300
+        updateTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in self?.checkAutomatically() }
+
         if CommandLine.arguments.contains("--show-status")
             || (!UserDefaults.standard.bool(forKey: firstLaunchKey) && !AXIsProcessTrusted()) {
             UserDefaults.standard.set(true, forKey: firstLaunchKey)
             showStartupPanel()
         }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        updateTimer?.invalidate()
+        if !restarting, !updateInstallerLaunched, AppUpdates.automatic, AppUpdates.pending() != nil {
+            _ = startUpdateInstaller(relaunch: false)
+        }
+    }
+
+    private func checkAutomatically() {
+        guard AppUpdates.shouldCheckAutomatically() else { return }
+        checkForUpdates(manually: false)
+    }
+
+    @objc private func checkForUpdates() {
+        checkForUpdates(manually: true)
+    }
+
+    private func checkForUpdates(manually: Bool) {
+        if manually, let pending = AppUpdates.pending(), !updateBusy {
+            offerUpdate(pending)
+            return
+        }
+        guard !updateBusy, !updateInstallerLaunched else { return }
+        updateBusy = true
+        AppUpdates.recordCheck()
+        showUpdateStatus("Checking for updates…")
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.updateBusy = false }
+            do {
+                guard let update = try await AppUpdates.check() else {
+                    let message = "ContextBar \(AppUpdates.currentVersion) is up to date."
+                    self.showUpdateStatus(message)
+                    if manually { self.showUpdateAlert(title: "You're up to date", message: message) }
+                    return
+                }
+                self.showUpdateStatus("Downloading ContextBar \(update.version)…")
+                try await AppUpdates.download(update)
+                self.showUpdateStatus("ContextBar \(update.version) is ready to install.")
+                if manually { self.offerUpdate(update) }
+            } catch {
+                self.showUpdateStatus(error.localizedDescription)
+                if manually {
+                    self.showUpdateAlert(title: "Could not update ContextBar", message: error.localizedDescription)
+                }
+            }
+        }
+    }
+
+    private func offerUpdate(_ update: AppUpdates.Update) {
+        let alert = NSAlert()
+        alert.messageText = "ContextBar \(update.version) is ready"
+        alert.informativeText = AppUpdates.automatic
+            ? "It will install automatically when you quit. You can also restart now."
+            : "Restart to install the verified update."
+        alert.addButton(withTitle: "Update and Restart")
+        alert.addButton(withTitle: "Later")
+        NSApp.activate()
+        if alert.runModal() == .alertFirstButtonReturn {
+            if startUpdateInstaller(relaunch: true) {
+                NSApp.terminate(nil)
+            } else {
+                showUpdateAlert(title: "Could not install the update", message: updateStatus)
+            }
+        }
+    }
+
+    @discardableResult
+    private func startUpdateInstaller(relaunch: Bool) -> Bool {
+        do {
+            try AppUpdates.launchInstaller(relaunch: relaunch)
+            updateInstallerLaunched = true
+            return true
+        } catch {
+            showUpdateStatus(error.localizedDescription)
+            return false
+        }
+    }
+
+    private func showUpdateStatus(_ message: String) {
+        updateStatus = message
+        updateStatusField?.stringValue = message
+    }
+
+    private func showUpdateAlert(title: String, message: String) {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = message
+        alert.addButton(withTitle: "OK")
+        NSApp.activate()
+        alert.runModal()
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -184,7 +298,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             return
         }
 
-        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 430, height: 139),
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 430, height: 253),
                               styleMask: [.titled, .closable], backing: .buffered, defer: false)
         window.title = "ContextBar Settings"
         window.isReleasedWhenClosed = false
@@ -196,7 +310,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         checkbox.state = experimentalProgressEnabled ? .on : .off
         let detail = NSTextField(wrappingLabelWithString: "Show playback progress for supported media and enable volume and brightness sliders.")
         detail.textColor = .secondaryLabelColor
-        let stack = NSStackView(views: [heading, checkbox, detail])
+        let updateHeading = NSTextField(labelWithString: "Updates")
+        updateHeading.font = .systemFont(ofSize: 15, weight: .semibold)
+        let automaticUpdate = NSButton(checkboxWithTitle: "Install updates automatically", target: self,
+                                       action: #selector(toggleAutomaticUpdates(_:)))
+        automaticUpdate.state = AppUpdates.automatic ? .on : .off
+        let check = NSButton(title: "Check for Updates…", target: self, action: #selector(checkForUpdates))
+        let currentStatus = NSTextField(wrappingLabelWithString: updateStatus.isEmpty
+                                        ? "Version \(AppUpdates.currentVersion)" : updateStatus)
+        currentStatus.textColor = .secondaryLabelColor
+        updateStatusField = currentStatus
+        let stack = NSStackView(views: [heading, checkbox, detail, updateHeading, automaticUpdate, check, currentStatus])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 9
@@ -207,12 +331,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             stack.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 22),
             stack.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -22),
             stack.topAnchor.constraint(equalTo: content.topAnchor, constant: 21),
-            detail.widthAnchor.constraint(equalTo: stack.widthAnchor)
+            detail.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            currentStatus.widthAnchor.constraint(equalTo: stack.widthAnchor)
         ])
         settingsWindow = window
         window.center()
         NSApp.activate()
         window.makeKeyAndOrderFront(nil)
+    }
+
+    @objc private func toggleAutomaticUpdates(_ item: NSButton) {
+        UserDefaults.standard.set(item.state == .on, forKey: AppUpdates.automaticKey)
+        if item.state == .on { checkAutomatically() }
     }
 
     @objc private func toggleExperimentalProgress(_ item: NSButton) {
@@ -727,6 +857,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             }
         }
     }
+}
+
+if CommandLine.arguments.count == 5, CommandLine.arguments[1] == "--install-contextbar-update",
+   let pid = Int32(CommandLine.arguments[3]) {
+    let destination = URL(fileURLWithPath: CommandLine.arguments[2], isDirectory: true)
+    let relaunch = CommandLine.arguments[4] == "relaunch"
+    let exitCode: Int32
+    do {
+        try AppUpdates.runInstaller(for: destination, waitingFor: pid, relaunch: relaunch)
+        exitCode = EXIT_SUCCESS
+    } catch {
+        AppUpdates.recordInstallerError(error)
+        if relaunch { _ = NSWorkspace.shared.open(destination) }
+        exitCode = EXIT_FAILURE
+    }
+    AppUpdates.cleanInstaller(URL(fileURLWithPath: CommandLine.arguments[0]))
+    exit(exitCode)
 }
 
 if CommandLine.arguments.dropFirst().first == BrowserMedia.origin {

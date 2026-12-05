@@ -1,0 +1,237 @@
+import AppKit
+import CryptoKit
+import Darwin
+import Foundation
+
+enum AppUpdates {
+    private static let identifier = "io.github.aminiameva.contextbar"
+    private static let repository = "AminiamEva/ContextBar"
+    private static let archiveName = "ContextBar-arm64.zip"
+    private static let sizeLimit = 32 * 1024 * 1024
+    private static let checkInterval: TimeInterval = 6 * 60 * 60
+    private static let lastCheckKey = "lastAutomaticUpdateCheck"
+    static let automaticKey = "automaticallyInstallUpdates"
+
+    struct Release: Codable {
+        let tag_name: String
+        let draft: Bool
+        let assets: [Asset]
+    }
+
+    struct Asset: Codable {
+        let name: String
+        let size: Int
+        let digest: String?
+    }
+
+    struct Update: Codable {
+        let version: String
+        let size: Int
+        let digest: String
+
+        var isValid: Bool {
+            AppUpdates.versionParts(version) != nil && (1...AppUpdates.sizeLimit).contains(size)
+                && digest.range(of: #"^sha256:[0-9a-f]{64}$"#, options: .regularExpression) != nil
+        }
+    }
+
+    enum UpdateError: LocalizedError {
+        case invalidResponse, invalidArchive, invalidBundle, installLocation, couldNotInstall
+
+        var errorDescription: String? {
+            switch self {
+            case .invalidResponse: return "The GitHub release could not be read."
+            case .invalidArchive: return "The download did not match the GitHub release checksum."
+            case .invalidBundle: return "The downloaded ContextBar app did not pass signature or version checks."
+            case .installLocation: return "Move ContextBar to a writable Applications folder before updating."
+            case .couldNotInstall: return "ContextBar could not replace the existing app. The current copy is still installed."
+            }
+        }
+    }
+
+    static var automatic: Bool {
+        UserDefaults.standard.object(forKey: automaticKey) as? Bool ?? true
+    }
+
+    static var currentVersion: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.0.0"
+    }
+
+    private static var storage: URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Caches/\(identifier)/Updates", isDirectory: true)
+    }
+
+    private static var manifest: URL { storage.appendingPathComponent("pending.json") }
+
+    static func shouldCheckAutomatically() -> Bool {
+        guard automatic else { return false }
+        guard let previous = UserDefaults.standard.object(forKey: lastCheckKey) as? Date
+        else { return true }
+        return Date().timeIntervalSince(previous) >= checkInterval
+    }
+
+    static func recordCheck() {
+        UserDefaults.standard.set(Date(), forKey: lastCheckKey)
+    }
+
+    private static func versionParts(_ version: String) -> [Int]? {
+        guard version.range(of: #"^[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}$"#, options: .regularExpression) != nil
+        else { return nil }
+        return version.split(separator: ".").compactMap { Int($0) }
+    }
+
+    private static func isNewer(_ candidate: String, than current: String) -> Bool {
+        guard let a = versionParts(candidate), let b = versionParts(current) else { return false }
+        return b.lexicographicallyPrecedes(a)
+    }
+
+    static func newest(in releases: [Release], after current: String) -> Update? {
+        releases.compactMap { release -> Update? in
+            guard !release.draft, release.tag_name.hasPrefix("v"),
+                  let asset = release.assets.first(where: { $0.name == archiveName }),
+                  let digest = asset.digest else { return nil }
+            let update = Update(version: String(release.tag_name.dropFirst()), size: asset.size, digest: digest)
+            return update.isValid && isNewer(update.version, than: current) ? update : nil
+        }.max(by: { isNewer($1.version, than: $0.version) })
+    }
+
+    static func check() async throws -> Update? {
+        let url = URL(string: "https://api.github.com/repos/\(repository)/releases?per_page=30")!
+        var request = URLRequest(url: url, timeoutInterval: 25)
+        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200,
+              http.url?.scheme == "https", http.url?.host == "api.github.com", data.count < 2_000_000
+        else { throw UpdateError.invalidResponse }
+        return newest(in: try JSONDecoder().decode([Release].self, from: data), after: currentVersion)
+    }
+
+    private static func archive(for update: Update) -> URL {
+        storage.appendingPathComponent("ContextBar-\(update.version).zip")
+    }
+
+    static func pending(after version: String = currentVersion) -> Update? {
+        guard let data = try? Data(contentsOf: manifest),
+              let update = try? JSONDecoder().decode(Update.self, from: data),
+              update.isValid, isNewer(update.version, than: version),
+              FileManager.default.fileExists(atPath: archive(for: update).path) else { return nil }
+        return update
+    }
+
+    static func download(_ update: Update) async throws {
+        guard update.isValid, isNewer(update.version, than: currentVersion),
+              let url = URL(string: "https://github.com/\(repository)/releases/download/v\(update.version)/\(archiveName)")
+        else { throw UpdateError.invalidResponse }
+        let (location, response) = try await URLSession.shared.download(for: URLRequest(url: url, timeoutInterval: 60))
+        let allowedHosts: Set<String> = ["github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"]
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200,
+              let finalURL = http.url, finalURL.scheme == "https",
+              let host = finalURL.host, allowedHosts.contains(host)
+        else { throw UpdateError.invalidResponse }
+
+        let data = try checkedArchive(location, update)
+        try FileManager.default.createDirectory(at: storage, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        try data.write(to: archive(for: update), options: .atomic)
+        try JSONEncoder().encode(update).write(to: manifest, options: .atomic)
+    }
+
+    private static func checkedArchive(_ url: URL, _ update: Update) throws -> Data {
+        guard update.isValid,
+              let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+              size == update.size else { throw UpdateError.invalidArchive }
+        let bytes = try Data(contentsOf: url)
+        let hash = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+        guard "sha256:" + hash == update.digest else { throw UpdateError.invalidArchive }
+        return bytes
+    }
+
+    static func launchInstaller(relaunch: Bool) throws {
+        guard pending() != nil, let executable = Bundle.main.executableURL else { return }
+        let app = Bundle.main.bundleURL.resolvingSymlinksInPath()
+        let parent = app.deletingLastPathComponent()
+        guard app.pathExtension == "app", !app.path.contains("/AppTranslocation/"),
+              FileManager.default.isWritableFile(atPath: parent.path) else { throw UpdateError.installLocation }
+
+        let helper = storage.appendingPathComponent("installer-\(UUID().uuidString)")
+        try FileManager.default.copyItem(at: executable, to: helper)
+        let process = Process()
+        process.executableURL = helper
+        process.arguments = ["--install-contextbar-update", app.path, String(getpid()), relaunch ? "relaunch" : "quit"]
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        do {
+            try process.run()
+        } catch {
+            try? FileManager.default.removeItem(at: helper)
+            throw error
+        }
+    }
+
+    static func runInstaller(for destination: URL, waitingFor pid: pid_t, relaunch: Bool) throws {
+        guard pid > 1, destination.pathExtension == "app",
+              let bundle = Bundle(url: destination), bundle.bundleIdentifier == identifier,
+              let version = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+              let update = pending(after: version) else { throw UpdateError.invalidBundle }
+
+        let deadline = ProcessInfo.processInfo.systemUptime + 15
+        while kill(pid, 0) == 0, ProcessInfo.processInfo.systemUptime < deadline {
+            Thread.sleep(forTimeInterval: 0.1)
+        }
+        guard kill(pid, 0) != 0, errno == ESRCH else { throw UpdateError.couldNotInstall }
+
+        let fm = FileManager.default
+        let parent = destination.deletingLastPathComponent()
+        let workspace = parent.appendingPathComponent(".contextbar-update-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: workspace, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        defer { try? fm.removeItem(at: workspace) }
+
+        let source = workspace.appendingPathComponent(archiveName)
+        try checkedArchive(archive(for: update), update).write(to: source)
+        try run("/usr/bin/ditto", ["-x", "-k", source.path, workspace.path])
+        let incoming = workspace.appendingPathComponent("ContextBar.app", isDirectory: true)
+        let directory = try incoming.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+        guard directory.isDirectory == true, directory.isSymbolicLink != true,
+              let replacement = Bundle(url: incoming), replacement.bundleIdentifier == identifier,
+              replacement.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String == update.version
+        else { throw UpdateError.invalidBundle }
+        try run("/usr/bin/codesign", ["--verify", "--deep", "--strict", incoming.path])
+        guard renameatx_np(AT_FDCWD, destination.path, AT_FDCWD, incoming.path, UInt32(RENAME_SWAP)) == 0
+        else { throw UpdateError.couldNotInstall }
+
+        try? fm.removeItem(at: manifest)
+        try? fm.removeItem(at: archive(for: update))
+        if relaunch {
+            _ = NSWorkspace.shared.open(destination)
+        }
+    }
+
+    private static func run(_ executable: String, _ arguments: [String]) throws {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: executable)
+        process.arguments = arguments
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        process.waitUntilExit()
+        guard process.terminationStatus == 0 else { throw UpdateError.invalidBundle }
+    }
+
+    static func cleanInstaller(_ executable: URL) {
+        guard executable.deletingLastPathComponent().standardizedFileURL == storage.standardizedFileURL,
+              executable.lastPathComponent.hasPrefix("installer-") else { return }
+        try? FileManager.default.removeItem(at: executable)
+    }
+
+    static func recordInstallerError(_ error: Error) {
+        try? Data(error.localizedDescription.utf8).write(to: storage.appendingPathComponent("failure.txt"), options: .atomic)
+    }
+
+    static func takeInstallerError() -> String? {
+        let receipt = storage.appendingPathComponent("failure.txt")
+        guard let message = try? String(contentsOf: receipt, encoding: .utf8) else { return nil }
+        try? FileManager.default.removeItem(at: receipt)
+        return message
+    }
+}

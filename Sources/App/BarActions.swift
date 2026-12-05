@@ -38,9 +38,21 @@ enum BarActions {
             actions.append(BarAction(id: "mission-control", symbol: "rectangle.on.rectangle",
                                      title: "Mission Control") { NSWorkspace.shared.open(missionControl) })
         }
-        if let screenshot = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.screencaptureui") {
-            actions.append(BarAction(id: "screenshot", symbol: "screenshot",
-                                     title: "Screenshot") { openApplication(screenshot) })
+        let screenshotTool = "/usr/sbin/screencapture"
+        if FileManager.default.isExecutableFile(atPath: screenshotTool) {
+            actions.append(BarAction(id: "screenshot", symbol: "screenshot", title: "Screenshot") {
+                let process = Process()
+                process.executableURL = URL(fileURLWithPath: screenshotTool)
+                process.arguments = ["-i", "-U", "-u"]
+                process.standardOutput = FileHandle.nullDevice
+                process.standardError = FileHandle.nullDevice
+                do {
+                    try process.run()
+                    return true
+                } catch {
+                    return false
+                }
+            })
         }
         actions.append(BarAction(id: "sound", symbol: "speaker.wave.2", title: "Sound Settings") {
             openSoundSettings()
