@@ -135,8 +135,8 @@ enum BarActions {
         }
         _ = AXUIElementSetMessagingTimeout(field, 0.05)
         let role = attribute(field, kAXRoleAttribute) as? String
-        let editable = role == kAXTextFieldRole || role == kAXTextAreaRole
-            || (attribute(field, "AXEditable") as? Bool) == true
+        let editable = (attribute(field, "AXEditable") as? Bool)
+            ?? (role == kAXTextFieldRole || role == kAXTextAreaRole)
         // Inspect the range without reading the selected text or clipboard.
         let selection = attribute(field, kAXSelectedTextRangeAttribute)
         var range = CFRange(location: 0, length: 0)
@@ -172,8 +172,9 @@ enum BarActions {
                   (values[1] as? Bool) == true else { return }
 
             for title in values.dropFirst(2).compactMap({ $0 as? String }) {
+                let label = normalized(title)
                 guard let match = scope.first(where: {
-                    (!fromToolbar || $0.canUseToolbar) && $0.matches(normalized(title))
+                    (!fromToolbar || $0.canUseToolbar) && $0.matches(label)
                         && (!chromium || fromToolbar || $0.belongsToBrowserMenu(menuTitle))
                 }), targets[match.id, default: []].count < 2 else { continue }
                 if !fromToolbar, let submenu = children(of: item, limit: 1).first,
@@ -316,10 +317,25 @@ enum BarActions {
         Command(id: "select-all", symbol: "selection.pin.in.out", names: ["select all", "全选"])
     ]
 
+    static func verifyChromiumCommandMatching() -> Bool {
+        guard let back = commands.first(where: { $0.id == "back" }),
+              let reload = commands.first(where: { $0.id == "reload" }),
+              let cut = commands.first(where: { $0.id == "cut" }),
+              let undo = commands.first(where: { $0.id == "undo" }) else { return false }
+        return back.belongsToBrowserMenu("history") && !back.belongsToBrowserMenu("favourites")
+            && reload.matches(normalized("Refresh (⌘R)"))
+            && reload.matches(normalized("Reload This Page\t⌘R"))
+            && !reload.matches(normalized("Refresh Favorites"))
+            && !EditingContext(editable: false, hasSelection: false).allows(undo)
+            && !EditingContext(editable: true, hasSelection: false).allows(cut)
+            && EditingContext(editable: true, hasSelection: true).allows(cut)
+    }
+
     private static func normalized(_ title: String) -> String {
         let label = title.split(separator: "\t", maxSplits: 1).first.map(String.init) ?? title
-        let withoutShortcut = label.replacingOccurrences(of: #"\s*\([^()]*(?:⌘|⌥|⌃|⇧)[^()]*\)$"#,
-                                                         with: "", options: .regularExpression)
+        let withoutShortcut = label.contains("(")
+            ? label.replacingOccurrences(of: #"\s*\([^()]*(?:⌘|⌥|⌃|⇧)[^()]*\)$"#, with: "", options: .regularExpression)
+            : label
         return withoutShortcut.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ".…")))
             .lowercased()
     }

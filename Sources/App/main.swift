@@ -562,8 +562,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             let compactPassed = self.overlay?.verifyCompactButtonDispatch() == true
             let inlinePassed = self.verifyInlineButtonDispatch()
             let stableSplitPassed = self.overlay?.verifyUnchangedSplitReusesButtons() == true
-            guard compactPassed, inlinePassed, stableSplitPassed else {
-                let reason = "Control actions: compact and selected trackpad=\(compactPassed), inline=\(inlinePassed), stable split=\(stableSplitPassed)."
+            let chromiumPassed = BarActions.verifyChromiumCommandMatching()
+            guard compactPassed, inlinePassed, stableSplitPassed, chromiumPassed else {
+                let reason = "Control actions: compact and selected trackpad=\(compactPassed), inline=\(inlinePassed), stable split=\(stableSplitPassed), Chromium commands=\(chromiumPassed)."
                 try? Data(reason.utf8).write(to: URL(fileURLWithPath: markerPath + ".error"))
                 exit(EXIT_FAILURE)
             }
@@ -584,7 +585,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
                 }
             }
             do {
-                try Data("ContextBar launched through Launch Services with a frontmost normal Status window\nInline and compact buttons executed their actions; selected trackpad action executed\nUnchanged split retained both views and executed the updated action\nRefresh updated permission status\nBoth settings actions opened and hid the status panel\n".utf8)
+                try Data("ContextBar launched through Launch Services with a frontmost normal Status window\nInline and compact buttons executed their actions; selected trackpad action executed\nUnchanged split retained both views and executed the updated action\nChromium commands matched actionable menu and editing contexts\nRefresh updated permission status\nBoth settings actions opened and hid the status panel\n".utf8)
                     .write(to: URL(fileURLWithPath: markerPath), options: .atomic)
                 NSApp.terminate(nil)
             } catch {
