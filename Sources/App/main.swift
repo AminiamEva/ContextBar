@@ -560,8 +560,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             self.pressMonitor.disarm()
             let compactPassed = self.overlay?.verifyCompactButtonDispatch() == true
             let inlinePassed = self.verifyInlineButtonDispatch()
-            guard compactPassed, inlinePassed else {
-                let reason = "Control actions: compact and selected trackpad=\(compactPassed), inline=\(inlinePassed)."
+            let stableSplitPassed = self.overlay?.verifyUnchangedSplitReusesButtons() == true
+            guard compactPassed, inlinePassed, stableSplitPassed else {
+                let reason = "Control actions: compact and selected trackpad=\(compactPassed), inline=\(inlinePassed), stable split=\(stableSplitPassed)."
                 try? Data(reason.utf8).write(to: URL(fileURLWithPath: markerPath + ".error"))
                 exit(EXIT_FAILURE)
             }
@@ -582,7 +583,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
                 }
             }
             do {
-                try Data("ContextBar launched through Launch Services with a frontmost normal Status window\nInline and compact buttons executed their actions; selected trackpad action executed\nRefresh updated permission status\nBoth settings actions opened and hid the status panel\n".utf8)
+                try Data("ContextBar launched through Launch Services with a frontmost normal Status window\nInline and compact buttons executed their actions; selected trackpad action executed\nUnchanged split retained both views and executed the updated action\nRefresh updated permission status\nBoth settings actions opened and hid the status panel\n".utf8)
                     .write(to: URL(fileURLWithPath: markerPath), options: .atomic)
                 NSApp.terminate(nil)
             } catch {

@@ -296,7 +296,10 @@ final class MenuBarOverlay: NSObject {
     }
 
     private func updateLayout() {
-        defer { layoutDidUpdate?() }
+        let oldVersion = layoutVersion
+        defer {
+            if layoutVersion != oldVersion { layoutDidUpdate?() }
+        }
         guard sessionActive, !sleeping else {
             statusMessage = "Menu bar display paused."
             return
@@ -549,6 +552,36 @@ final class MenuBarOverlay: NSObject {
         guard let press = selectedAction() else { return false }
         press()
         return performed == ["first", "second", "second"]
+    }
+
+    func verifyUnchangedSplitReusesButtons() -> Bool {
+        let spans = [CGRect(x: 10, y: 45, width: 90, height: 30),
+                     CGRect(x: 120, y: 45, width: 90, height: 30)]
+        guard let layout = MenuBarGeometry.buttons(in: spans, count: 2, requireSplit: true)
+        else { return false }
+        let original = actionInvoked
+        defer {
+            actionInvoked = original
+            hideStrip()
+            refreshNow()
+        }
+        var executed: String?
+        actionInvoked = { _ = $0.perform() }
+        let left = BarAction(id: "left", symbol: "1.circle", title: "Left") { true }
+        let right = BarAction(id: "right", symbol: "2.circle", title: "Right") { true }
+        show(layout, progress: nil, actions: [left, right])
+        let originalViews = segments
+        let version = layoutVersion
+        let updatedRight = BarAction(id: right.id, symbol: right.symbol, title: right.title) {
+            executed = right.id
+            return true
+        }
+        show(layout, progress: nil, actions: [left, updatedRight])
+        guard layoutVersion == version, originalViews.count == 2, segments.count == 2,
+              zip(originalViews, segments).allSatisfy({ $0.0 === $0.1 }),
+              let button = segments[1].subviews.first as? NSButton else { return false }
+        button.performClick(nil)
+        return executed == right.id
     }
 
     private func showCompact(_ layout: StripLayout, progress: CGFloat?) {
