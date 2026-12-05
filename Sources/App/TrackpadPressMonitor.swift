@@ -82,7 +82,7 @@ final class TrackpadPressMonitor {
             }
             let number = eventNumber(event, appKitEvent: appKitEvent)
             guard number >= 0 else { return false }
-            if touch, claimTaggedTapEvent?() == true, buttons.begin(number: number) {
+            if claimTaggedTapEvent?() == true, buttons.begin(number: number) {
                 watchForLostRelease()
                 return true
             }

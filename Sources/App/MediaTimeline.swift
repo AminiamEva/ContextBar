@@ -52,8 +52,9 @@ final class MediaTimeline {
             ?? (knownAudioPlayer ? elementAttribute(root, kAXMainWindowAttribute) : nil) else { return nil }
 
         let deadline = ProcessInfo.processInfo.systemUptime + 0.075
-        var queue = [window]
-        var pageQueue: [AXUIElement] = []
+        typealias Node = (element: AXUIElement, mediaContainer: Bool)
+        var queue: [Node] = [(window, false)]
+        var pageQueue: [Node] = []
         var inspected = 0
         var seekControl: AXUIElement?
         var playbackActive = !backgroundAudio
@@ -64,11 +65,13 @@ final class MediaTimeline {
         while inspected < 120, ProcessInfo.processInfo.systemUptime < deadline,
               !pageQueue.isEmpty || !queue.isEmpty {
             let inPage = !pageQueue.isEmpty
-            let item = inPage ? pageQueue.removeFirst() : queue.removeFirst()
+            let node = inPage ? pageQueue.removeFirst() : queue.removeFirst()
+            let item = node.element
             inspected += 1
             _ = AXUIElementSetMessagingTimeout(item, 0.025)
             guard let role = attribute(item, kAXRoleAttribute) as? String else { continue }
-            if role == kAXSliderRole, seekControl == nil, isPlaybackSlider(item, audioPlayer: knownAudioPlayer),
+            if role == kAXSliderRole, seekControl == nil,
+               isPlaybackSlider(item, audioPlayer: knownAudioPlayer || node.mediaContainer),
                canSeek(item) {
                 seekControl = item
             }
@@ -87,10 +90,12 @@ final class MediaTimeline {
             guard AXUIElementCopyAttributeValues(item, kAXChildrenAttribute as CFString,
                                                   0, 24, &children) == .success,
                   let children = children as? [AXUIElement] else { continue }
+            let mediaContainer = node.mediaContainer || ["AXAudio", "AXVideo", "AXMediaPlayer"].contains(role)
+            let childNodes = children.map { (element: $0, mediaContainer: mediaContainer) }
             if inPage || role == "AXWebArea" {
-                pageQueue.append(contentsOf: children)
+                pageQueue.append(contentsOf: childNodes)
             } else {
-                queue.append(contentsOf: children)
+                queue.append(contentsOf: childNodes)
             }
         }
         return nil
@@ -125,7 +130,7 @@ final class MediaTimeline {
                         "时间轴", "播放進度", "视频进度", "影片進度", "歌曲进度", "曲目进度"]
         return controls.contains { label.contains($0) }
             || label == "timeline" || label == "playhead"
-            || (audioPlayer && ["progress", "position", "song progress", "进度", "進度"].contains(label))
+            || (audioPlayer && ["progress", "progress bar", "position", "song progress", "进度", "進度"].contains(label))
     }
 
     private static func canSeek(_ element: AXUIElement) -> Bool {
@@ -209,7 +214,7 @@ final class MediaTimeline {
         guard AXUIElementCopyMultipleAttributeValues(element, names, [], &rawValues) == .success,
               let values = rawValues as? [Any], values.count == 3 else { return nil }
         func number(_ raw: Any) -> Double? {
-            let value = (raw as? NSNumber)?.doubleValue ?? (raw as? String).flatMap(Double.init)
+            let value = (raw as? NSNumber)?.doubleValue ?? (raw as? String).flatMap(parsePlayerTime)
             guard let value, value.isFinite else { return nil }
             return value
         }
@@ -217,6 +222,18 @@ final class MediaTimeline {
               upper > lower, value >= lower, value <= upper else { return nil }
         return (lower, upper, value)
     }
+
+    static func parsePlayerTime(_ text: String) -> Double? {
+        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let seconds = Double(value), seconds.isFinite, seconds >= 0 { return seconds }
+        let fields = value.split(separator: ":", omittingEmptySubsequences: false)
+        guard (2...3).contains(fields.count) else { return nil }
+        let numbers = fields.compactMap { Double($0) }
+        guard numbers.count == fields.count, numbers.allSatisfy({ $0.isFinite && $0 >= 0 }),
+              numbers.dropFirst().allSatisfy({ $0 < 60 }) else { return nil }
+        return numbers.reduce(0) { $0 * 60 + $1 }
+    }
+
 }
 
 private let timelineObserverCallback: AXObserverCallback = { _, _, _, context in

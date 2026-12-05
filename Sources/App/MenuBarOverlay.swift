@@ -656,6 +656,9 @@ final class MenuBarOverlay: NSObject {
             && !MediaTimeline.isPlaybackLabel("Position")
             && !MediaTimeline.isPlaybackLabel("Volume progress", audioPlayer: true)
             && !MediaTimeline.isPlaybackLabel("Brightness")
+            && MediaTimeline.parsePlayerTime("1:34") == 94
+            && MediaTimeline.parsePlayerTime("1:03:24") == 3804
+            && MediaTimeline.parsePlayerTime("1:99") == nil
     }
 
     private func showCompact(_ layout: StripLayout, progress: CGFloat?) {
