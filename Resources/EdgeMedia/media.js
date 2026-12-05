@@ -1,9 +1,12 @@
 const identifiers = new WeakMap();
+const startedSources = new WeakMap();
 let reportedMedia;
 
 function selectable(media) {
+    if (!media.paused) startedSources.set(media, media.currentSrc);
     return Number.isFinite(media.duration) && media.duration > 0
-        && media.readyState >= 1 && media.seekable.length > 0 && !media.ended && (!media.paused || media.currentTime > 0);
+        && media.readyState >= 1 && media.seekable.length > 0 && !media.ended
+        && (!media.paused || media.currentTime > 0 || startedSources.get(media) === media.currentSrc);
 }
 
 function identifier(media) {
@@ -29,15 +32,26 @@ function report() {
         token: identifier(reportedMedia),
         position: reportedMedia.currentTime,
         duration: reportedMedia.duration,
-        paused: reportedMedia.paused
+        paused: reportedMedia.paused,
+        supportsTransport: true
     }).catch(() => {});
 }
 
 chrome.runtime.onMessage.addListener(command => {
-    if (!reportedMedia || identifier(reportedMedia) !== command?.token || !selectable(reportedMedia)
-        || !Number.isFinite(command.fraction) || command.fraction < 0 || command.fraction > 1) return;
+    const media = reportedMedia;
+    if (!media || identifier(media) !== command?.token || !selectable(media)) return;
+    if (typeof command.paused === "boolean") {
+        if (command.paused) {
+            media.pause();
+            report();
+        } else {
+            media.play().then(report, report);
+        }
+        return;
+    }
+    if (!Number.isFinite(command.fraction) || command.fraction < 0 || command.fraction > 1) return;
     try {
-        reportedMedia.currentTime = reportedMedia.duration * command.fraction;
+        media.currentTime = media.duration * command.fraction;
         report();
     } catch {
         // The media element can be replaced or stop being seekable between the report and the command.
@@ -46,4 +60,5 @@ chrome.runtime.onMessage.addListener(command => {
 
 setInterval(report, 750);
 document.addEventListener("play", report, true);
+document.addEventListener("pause", report, true);
 document.addEventListener("seeked", report, true);

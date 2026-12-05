@@ -22,12 +22,12 @@ For background updates, turn on **Install updates automatically** under **Settin
 
 ## Use ContextBar
 
-- **Click** a menu-bar button to use it. The available actions change with the active app and window. During playback, volume and brightness buttons move up in priority when your hardware supports them.
+- **Click** a menu-bar button to use it. The available actions change with the active app and window. Supported players show **Play** or **Pause** according to their current state. Volume and brightness buttons briefly show the new level in the upper-right corner when your hardware supports adjustment.
 - **Hold Option** and slide one finger across the top edge of the built-in trackpad to select a control. Keep holding Option and press, or lift and tap the same spot to confirm.
 - Open the **ContextBar menu** to find more actions or pin your favorite apps. The menu also gives you access to controls when there's too little room beside the notch.
+
+For web audio and video in Microsoft Edge, choose **Set Up Edge Media…** in ContextBar. In `edge://extensions`, enable **Developer mode**, choose **Load unpacked**, and select the **EdgeMedia** folder shown in Finder. Reload the playback tab after setup. If the extension was already installed, reload it in `edge://extensions` after updating ContextBar to enable the new play and pause controls.
 
 ## Experimental playback controls
 
 Progress bars and sliders are off by default. To try them, open **Settings… → Experimental** and turn on **Enable progress bars and sliders**. When ContextBar detects a supported player, drag the progress bar and release to seek.
-
-For web audio and video in Microsoft Edge, choose **Set Up Edge Media…** in ContextBar. In `edge://extensions`, enable **Developer mode**, choose **Load unpacked**, and select the **EdgeMedia** folder shown in Finder. Reload the playback tab after setup.

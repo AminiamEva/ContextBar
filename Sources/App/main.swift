@@ -8,6 +8,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private var overlay: MenuBarOverlay?
     private let pinned = PinnedApplications()
+    private lazy var levelFeedback = LevelFeedback()
     private let modifierMonitor = ModifierMonitor()
     private let touchBackend = MultitouchBackend()
     private let pressMonitor = TrackpadPressMonitor()
@@ -571,6 +572,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     private func perform(_ action: BarAction) {
         let accepted = action.perform()
         actionFinished(action.title, accepted: accepted)
+        if let control = action.levelFeedback, let anchor = statusItem.button {
+            levelFeedback.show(control, accepted: accepted, attachedTo: anchor)
+        }
+        if action.id == BarActions.playbackID { overlay?.playbackActionInvoked() }
     }
 
     private func actionFinished(_ title: String, accepted: Bool) {
@@ -869,12 +874,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             let stableSplitPassed = self.overlay?.verifySplitPreservesControlsDuringRefresh() == true
             let chromiumPassed = BarActions.verifyChromiumCommandMatching()
             let priorityPassed = BarActions.verifyStripOrdering()
+            let feedbackPassed = LevelFeedback.verifyPresentation()
+            let playbackPassed = self.overlay?.verifyPlaybackUpdatesInPlace() == true
             let updatePassed = AppUpdates.verifyReleaseSelection() && AppUpdates.verifyCheckFrequency()
             let settingsPassed = self.verifyExperimentalPreference()
             let pressPassed = TrackpadPressMonitor.verifyPressDispatch()
             let videoPassed = self.overlay?.verifyVideoTimelineContinuity() == true
-            guard compactPassed, inlinePassed, stableSplitPassed, chromiumPassed, priorityPassed, settingsPassed, updatePassed, pressPassed, videoPassed else {
-                let reason = "Control actions: compact and selected trackpad=\(compactPassed), inline=\(inlinePassed), stable split=\(stableSplitPassed), Chromium commands=\(chromiumPassed), control priority=\(priorityPassed), experimental settings=\(settingsPassed), update selection=\(updatePassed), press compatibility=\(pressPassed), video timeline=\(videoPassed)."
+            guard compactPassed, inlinePassed, stableSplitPassed, chromiumPassed, priorityPassed, feedbackPassed, playbackPassed, settingsPassed, updatePassed, pressPassed, videoPassed else {
+                let reason = "Control actions: compact and selected trackpad=\(compactPassed), inline=\(inlinePassed), stable split=\(stableSplitPassed), Chromium commands=\(chromiumPassed), control priority=\(priorityPassed), level feedback=\(feedbackPassed), playback swap=\(playbackPassed), experimental settings=\(settingsPassed), update selection=\(updatePassed), press compatibility=\(pressPassed), video timeline=\(videoPassed)."
                 try? Data(reason.utf8).write(to: URL(fileURLWithPath: markerPath + ".error"))
                 exit(EXIT_FAILURE)
             }

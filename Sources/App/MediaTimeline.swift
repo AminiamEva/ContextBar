@@ -24,10 +24,18 @@ final class MediaTimeline: PlaybackTimeline {
         "com.tencent.QQMusicMac"
     ]
 
+    static func isKnownPlayer(pid: pid_t) -> Bool {
+        guard let bundle = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier else { return false }
+        return players.contains(bundle) || audioPlayers.contains(bundle)
+    }
+
     static func isMediaContext(for application: NSRunningApplication?) -> Bool {
-        if BrowserMedia.snapshot()?.report.paused == false,
-           NSWorkspace.shared.runningApplications.contains(where: { BrowserMedia.supports($0) && !$0.isTerminated }) {
-            return true
+        if let report = BrowserMedia.snapshot()?.report {
+            if let application, BrowserMedia.supports(application) { return true }
+            if !report.paused,
+               NSWorkspace.shared.runningApplications.contains(where: { BrowserMedia.supports($0) && !$0.isTerminated }) {
+                return true
+            }
         }
         guard let application else { return false }
         if let bundle = application.bundleIdentifier,

@@ -13,7 +13,8 @@ function connect() {
     });
     port.onMessage.addListener(reply => {
         const command = reply.command;
-        if (!command || command.id === lastCommand || !Number.isFinite(command.fraction)) return;
+        if (!command || command.id === lastCommand
+            || (typeof command.paused !== "boolean" && !Number.isFinite(command.fraction))) return;
         const target = [...reports.values()].find(item => item.report.token === command.token
             && Date.now() - item.updated < 2500);
         if (!target) return;
@@ -39,8 +40,8 @@ async function publish() {
         const [active] = await chrome.tabs.query({active: true, lastFocusedWindow: true});
         const candidates = [...reports.values()];
         const selected = candidates.find(item => item.tabID === active?.id && !item.report.paused)
-            ?? candidates.find(item => !item.report.paused)
-            ?? candidates.find(item => item.tabID === active?.id);
+            ?? candidates.find(item => item.tabID === active?.id)
+            ?? candidates.find(item => !item.report.paused);
         if (selected) connect().postMessage(selected.report);
     } catch {
         // Native host registration is optional. Playback in the browser continues independently.
@@ -56,10 +57,10 @@ chrome.runtime.onMessage.addListener((message, sender) => {
         || message.duration <= 0 || message.position < 0 || message.position > message.duration
         || typeof message.paused !== "boolean") return;
 
-    const {token, position, duration, paused} = message;
+    const {token, position, duration, paused, supportsTransport} = message;
     reports.set(`${sender.tab.id}:${sender.frameId}`, {
         tabID: sender.tab.id, frameID: sender.frameId, updated: Date.now(),
-        report: {token, position, duration, paused}
+        report: {token, position, duration, paused, supportsTransport: supportsTransport === true}
     });
     void publish();
 });

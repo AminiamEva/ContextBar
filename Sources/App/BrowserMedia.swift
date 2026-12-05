@@ -24,6 +24,7 @@ enum BrowserMedia {
         let position: Double
         let duration: Double
         let paused: Bool
+        let supportsTransport: Bool?
 
         var isValid: Bool {
             UUID(uuidString: token) != nil && position.isFinite && duration.isFinite
@@ -39,7 +40,8 @@ enum BrowserMedia {
     struct Command: Codable {
         let id: String
         let token: String
-        let fraction: Double
+        let fraction: Double?
+        let paused: Bool?
         let updated: TimeInterval
     }
 
@@ -64,7 +66,17 @@ enum BrowserMedia {
 
     static func queueSeek(token: String, fraction: CGFloat) -> Bool {
         guard fraction.isFinite, (0...1).contains(fraction), snapshot()?.report.token == token else { return false }
-        let command = Command(id: UUID().uuidString, token: token, fraction: Double(fraction),
+        return queueCommand(token: token, fraction: Double(fraction), paused: nil)
+    }
+
+    static func queuePlayback(token: String, paused: Bool) -> Bool {
+        guard let report = snapshot()?.report, report.token == token, report.supportsTransport == true
+        else { return false }
+        return queueCommand(token: token, fraction: nil, paused: paused)
+    }
+
+    private static func queueCommand(token: String, fraction: Double?, paused: Bool?) -> Bool {
+        let command = Command(id: UUID().uuidString, token: token, fraction: fraction, paused: paused,
                               updated: ProcessInfo.processInfo.systemUptime)
         return (try? write(command, file: "seek.json")) != nil
     }

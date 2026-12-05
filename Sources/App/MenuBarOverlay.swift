@@ -57,6 +57,7 @@ final class MenuBarOverlay: NSObject {
     var usesContinuousInput: Bool { timelineEnabled }
     private var refreshTimer: Timer?
     private var occupancyTimer: Timer?
+    private var playbackTimer: Timer?
     private var lastMediaProbe: TimeInterval = 0
     private var verifyOccupancy: (() -> Void)?
     private var sessionActive = true
@@ -238,7 +239,8 @@ final class MenuBarOverlay: NSObject {
         let action = displayedActions[selection]
         return { [weak self] in
             guard let self, self.layoutVersion == version, self.retainBoundsUntil == nil else { return }
-            self.actionInvoked?(action)
+            let current = action.id == BarActions.playbackID ? self.displayedActions[selection] : action
+            self.actionInvoked?(current)
         }
     }
 
@@ -283,6 +285,8 @@ final class MenuBarOverlay: NSObject {
     }
 
     private func clearInteraction() {
+        playbackTimer?.invalidate()
+        playbackTimer = nil
         layoutDidInvalidate?()
         draggingSystemSlider = false
         pendingSystemAdjustment = nil
@@ -584,7 +588,9 @@ final class MenuBarOverlay: NSObject {
         }
 
         let available = orderedActions(for: app)
-        let actions = Array(available.prefix(mediaControlsActive ? 4 : 3))
+        let hasPlayback = available.contains { $0.id == BarActions.playbackID }
+        let count = hasPlayback ? 5 : (mediaControlsActive ? 4 : 3)
+        let actions = Array(available.prefix(count))
         let reason = statusMessage
         showCompactButtons(actions)
         if let systemSlider {
@@ -597,8 +603,50 @@ final class MenuBarOverlay: NSObject {
     private func orderedActions(for application: NSRunningApplication?) -> [BarAction] {
         let context = showsSystemControls ? [] : BarActions.context(for: application)
         let pinned = showsSystemControls ? [] : Array((pinnedActions?() ?? []).prefix(2))
+        let media = mediaControlsActive || context.contains { $0.id == BarActions.playbackID }
         return BarActions.stripOrder(context: context, pinned: pinned, system: BarActions.system(),
-                                     media: mediaControlsActive, systemOnly: showsSystemControls)
+                                     media: media, systemOnly: showsSystemControls)
+    }
+
+    func playbackActionInvoked() {
+        let delay = actionApplication.map { BrowserMedia.supports($0) } == true ? 0.85 : 0.18
+        let pid = displayedApplicationPID
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self, self.displayedApplicationPID == pid else { return }
+            self.refreshPlaybackAction()
+        }
+    }
+
+    private func observeDisplayedPlayback() {
+        guard playbackTimer == nil, displayedActions.contains(where: { $0.id == BarActions.playbackID }),
+              let app = actionApplication else { return }
+        let interval: TimeInterval = BrowserMedia.supports(app) ? 1 : 2.5
+        let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
+            self?.refreshPlaybackAction()
+        }
+        timer.tolerance = 0.25
+        playbackTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
+    private func refreshPlaybackAction() {
+        guard sessionActive, !sleeping, retainBoundsUntil == nil,
+              let app = actionApplication, !app.isTerminated,
+              displayedApplicationPID == app.processIdentifier,
+              let index = displayedActions.firstIndex(where: { $0.id == BarActions.playbackID }),
+              let action = BarActions.currentPlayback(for: app) else { return }
+        replaceDisplayedAction(at: index, with: action)
+    }
+
+    private func replaceDisplayedAction(at index: Int, with action: BarAction) {
+        let previous = displayedActions[index]
+        displayedActions[index] = action
+        segments.forEach { $0.updateAction(at: index, to: action) }
+        if compactButtonActions.indices.contains(index), hasCompactButtons {
+            compactButtonActions[index] = action
+            let slot = compactButtonActions.count - 1 - index
+            compactButtons[slot].button?.presentStripAction(action, replacing: previous, size: 16, animate: false)
+        }
     }
 
     private func showCompactButtons(_ actions: [BarAction]) {
@@ -638,6 +686,7 @@ final class MenuBarOverlay: NSObject {
             button.action = #selector(performCompactAction(_:))
         }
         refreshSelection()
+        observeDisplayedPlayback()
     }
 
     @objc private func performCompactAction(_ button: NSStatusBarButton) {
@@ -686,6 +735,38 @@ final class MenuBarOverlay: NSObject {
               let changedButton = refreshed.first?.button else { return false }
         changedButton.performClick(nil)
         return performed == ["first", "second", "second", "third"]
+    }
+
+    func verifyPlaybackUpdatesInPlace() -> Bool {
+        let spans = [CGRect(x: 10, y: 45, width: 90, height: 30),
+                     CGRect(x: 120, y: 45, width: 90, height: 30)]
+        guard let layout = MenuBarGeometry.buttons(in: spans, count: 2, requireSplit: true) else { return false }
+        let original = actionInvoked
+        let wasOptionDown = optionDown
+        defer {
+            actionInvoked = original
+            hideStrip()
+            setOptionDown(wasOptionDown)
+            refreshNow()
+        }
+        var executed: [String] = []
+        actionInvoked = { action in
+            if action.perform() { executed.append(action.title) }
+        }
+        let utility = BarAction(id: "sample", symbol: "circle", title: "Sample") { true }
+        let pause = BarActions.playbackAction(paused: false) { true }
+        let play = BarActions.playbackAction(paused: true) { true }
+        show(layout, progress: nil, actions: [utility, pause])
+        let version = layoutVersion
+        guard let button = segments.last?.subviews.first as? NSButton else { return false }
+        button.performClick(nil)
+        setOptionDown(true)
+        setSelection(1, position: 0.75)
+        guard let tap = selectedAction() else { return false }
+        replaceDisplayedAction(at: 1, with: play)
+        tap()
+        return version == layoutVersion && segments.last?.subviews.first === button
+            && button.toolTip == "Play" && executed == ["Pause", "Play"]
     }
 
     func verifySplitPreservesControlsDuringRefresh() -> Bool {
@@ -882,6 +963,7 @@ final class MenuBarOverlay: NSObject {
             if !panel.isVisible { panel.orderFrontRegardless() }
         }
         refreshSelection()
+        observeDisplayedPlayback()
     }
 
     private func movePointer(in layout: StripLayout, x: CGFloat, commit: Bool) {

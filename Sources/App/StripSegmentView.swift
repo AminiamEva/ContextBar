@@ -76,6 +76,15 @@ final class StripSegmentView: NSView {
         }
     }
 
+    func updateAction(at index: Int, to action: BarAction) {
+        let offset = index - firstControl
+        guard actions.indices.contains(offset) else { return }
+        let previous = actions[offset]
+        actions[offset] = action
+        buttons[offset].presentStripAction(action, replacing: previous,
+                                            size: iconPointSize(height: slice.frame.height), animate: false)
+    }
+
     private func iconPointSize(height: CGFloat) -> CGFloat { min(18, max(13, height * 0.53)) }
 
     func setProgress(_ progress: CGFloat) {

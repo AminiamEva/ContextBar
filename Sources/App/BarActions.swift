@@ -5,6 +5,7 @@ struct BarAction {
     let id: String
     let symbol: String
     let title: String
+    var levelFeedback: SystemSlider? = nil
     let perform: () -> Bool
 
     func icon(size: CGFloat, weight: NSFont.Weight) -> NSImage? {
@@ -19,18 +20,18 @@ enum BarActions {
         var actions: [BarAction] = []
         if AudioControls.canChangeVolume {
             actions += [
-                BarAction(id: "volume-down", symbol: "speaker.wave.1", title: "Volume Down") { AudioControls.adjust(by: -0.0625) },
-                BarAction(id: "volume-up", symbol: "speaker.wave.3", title: "Volume Up") { AudioControls.adjust(by: 0.0625) }
+                BarAction(id: "volume-down", symbol: "speaker.wave.1", title: "Volume Down", levelFeedback: .volume) { AudioControls.adjust(by: -0.0625) },
+                BarAction(id: "volume-up", symbol: "speaker.wave.3", title: "Volume Up", levelFeedback: .volume) { AudioControls.adjust(by: 0.0625) }
             ]
         }
         if BuiltInBrightness.level != nil {
             actions += [
-                BarAction(id: "brightness-down", symbol: "sun.min", title: "Brightness Down") { BuiltInBrightness.adjust(by: -0.0625) },
-                BarAction(id: "brightness-up", symbol: "sun.max", title: "Brightness Up") { BuiltInBrightness.adjust(by: 0.0625) }
+                BarAction(id: "brightness-down", symbol: "sun.min", title: "Brightness Down", levelFeedback: .brightness) { BuiltInBrightness.adjust(by: -0.0625) },
+                BarAction(id: "brightness-up", symbol: "sun.max", title: "Brightness Up", levelFeedback: .brightness) { BuiltInBrightness.adjust(by: 0.0625) }
             ]
         }
         if AudioControls.isMuted != nil {
-            actions.append(BarAction(id: "mute", symbol: "speaker.slash", title: "Mute / Unmute") {
+            actions.append(BarAction(id: "mute", symbol: "speaker.slash", title: "Mute / Unmute", levelFeedback: .volume) {
                 AudioControls.toggleMute()
             })
         }
@@ -63,9 +64,50 @@ enum BarActions {
     private static let mediaAdjustmentIDs: Set<String> = [
         "volume-down", "volume-up", "brightness-down", "brightness-up"
     ]
-    private static let mediaTransportIDs: Set<String> = [
-        "play", "pause", "play-pause", "previous-track", "next-track"
-    ]
+    static let playbackID = "play-pause"
+    private static let playbackCommandIDs: Set<String> = ["play", "pause", playbackID]
+    private static let mediaTransportIDs = playbackCommandIDs.union(["previous-track", "next-track"])
+
+    static func playbackAction(paused: Bool, perform: @escaping () -> Bool) -> BarAction {
+        BarAction(id: playbackID, symbol: paused ? "play.fill" : "pause.fill",
+                  title: paused ? "Play" : "Pause", perform: perform)
+    }
+
+    private static func browserPlayback(for application: NSRunningApplication) -> BarAction? {
+        guard BrowserMedia.supports(application), let report = BrowserMedia.snapshot()?.report,
+              report.supportsTransport == true else { return nil }
+        let pid = application.processIdentifier
+        return playbackAction(paused: report.paused) {
+            guard canAct(on: pid) else { return false }
+            return BrowserMedia.queuePlayback(token: report.token, paused: !report.paused)
+        }
+    }
+
+    static func currentPlayback(for application: NSRunningApplication) -> BarAction? {
+        if let browser = browserPlayback(for: application) { return browser }
+        guard AXIsProcessTrusted(), application.processIdentifier != getpid() else { return nil }
+        let pid = application.processIdentifier
+        let chromium = application.bundleIdentifier.map(chromiumBrowsers.contains) ?? false
+        let targets = discover(in: pid, chromium: chromium,
+                               commands: commands.filter { playbackCommandIDs.contains($0.id) })
+        return nativePlayback(in: targets, pid: pid, chromium: chromium)
+    }
+
+    private static func nativePlayback(in targets: [String: [Target]], pid: pid_t, chromium: Bool) -> BarAction? {
+        let explicit = commands.filter { ($0.id == "play" || $0.id == "pause") && targets[$0.id]?.isEmpty == false }
+        let toolbar = explicit.filter { targets[$0.id]?.contains(where: { $0.window != nil }) == true }
+        let candidates = toolbar.isEmpty ? explicit : toolbar
+        if candidates.count == 1, let command = candidates.first {
+            return playbackAction(paused: command.id == "play") {
+                execute(command, targets: targets, pid: pid, chromium: chromium)
+            }
+        }
+        guard let command = commands.first(where: { $0.id == playbackID }),
+              targets[playbackID]?.isEmpty == false else { return nil }
+        return BarAction(id: playbackID, symbol: command.symbol, title: "Play / Pause") {
+            execute(command, targets: targets, pid: pid, chromium: chromium)
+        }
+    }
 
     static func stripOrder(context: [BarAction], pinned: [BarAction], system: [BarAction],
                            media: Bool, systemOnly: Bool) -> [BarAction] {
@@ -75,23 +117,26 @@ enum BarActions {
 
         let adjustments = system.filter { mediaAdjustmentIDs.contains($0.id) }
         let transport = context.filter { mediaTransportIDs.contains($0.id) }
-        return adjustments + transport + context.filter { !mediaTransportIDs.contains($0.id) } + pinned + utilities
+        return transport.filter { $0.id == playbackID } + adjustments + transport.filter { $0.id != playbackID }
+            + context.filter { !mediaTransportIDs.contains($0.id) } + pinned + utilities
     }
 
     static func verifyStripOrdering() -> Bool {
         func sample(_ id: String) -> BarAction {
             BarAction(id: id, symbol: "circle", title: id) { true }
         }
-        let context = ["back", "pause", "new-tab"].map(sample)
+        let context = ["back", playbackID, "new-tab"].map(sample)
         let pinned = ["app-pinned"].map(sample)
         let system = ["volume-down", "volume-up", "brightness-down", "brightness-up", "mute",
                       "mission-control", "screenshot"].map(sample)
         let normal = stripOrder(context: context, pinned: pinned, system: system, media: false, systemOnly: false)
         let media = stripOrder(context: context, pinned: pinned, system: system, media: true, systemOnly: false)
         let manual = stripOrder(context: context, pinned: pinned, system: system, media: false, systemOnly: true)
-        return normal.map(\.id) == ["back", "pause", "new-tab", "app-pinned", "mission-control", "screenshot"]
-            && media.prefix(5).map(\.id) == ["volume-down", "volume-up", "brightness-down", "brightness-up", "pause"]
+        return normal.map(\.id) == ["back", playbackID, "new-tab", "app-pinned", "mission-control", "screenshot"]
+            && media.prefix(5).map(\.id) == [playbackID, "volume-down", "volume-up", "brightness-down", "brightness-up"]
             && manual.map(\.id) == system.map(\.id)
+            && playbackAction(paused: true, perform: { true }).symbol == "play.fill"
+            && playbackAction(paused: false, perform: { true }).symbol == "pause.fill"
     }
 
     static func context(for application: NSRunningApplication?) -> [BarAction] {
@@ -101,35 +146,43 @@ enum BarActions {
         let pid = application.processIdentifier
         let chromium = application.bundleIdentifier.map(chromiumBrowsers.contains) ?? false
         let targets = discover(in: pid, chromium: chromium)
-        return commands.compactMap { command in
-            guard let target = targets[command.id]?.first else { return nil }
+        let playback = browserPlayback(for: application) ?? nativePlayback(in: targets, pid: pid, chromium: chromium)
+        var actions = commands.compactMap { command -> BarAction? in
+            guard let target = targets[command.id]?.first,
+                  playback == nil || !playbackCommandIDs.contains(command.id) else { return nil }
             return BarAction(id: command.id, symbol: command.symbol, title: target.title) {
-                guard canAct(on: pid), !chromium || !command.editsText || editingContext(in: pid).allows(command)
-                else { return false }
-
-                var attempted: [AXUIElement] = []
-                func press(_ candidate: Target) -> Bool? {
-                    guard canAct(on: pid), targetIsCurrent(candidate, command: command, pid: pid),
-                          !attempted.contains(where: { CFEqual($0, candidate.element) })
-                    else { return nil }
-                    attempted.append(candidate.element)
-                    _ = AXUIElementSetMessagingTimeout(candidate.element, 0.25)
-                    switch AXUIElementPerformAction(candidate.element, kAXPressAction as CFString) {
-                    case .success: return true
-                    case .invalidUIElement, .actionUnsupported, .notImplemented: return nil
-                    default: return false
-                    }
-                }
-
-                for candidate in (targets[command.id] ?? []) {
-                    if let result = press(candidate) { return result }
-                }
-                for candidate in discover(in: pid, chromium: chromium, only: command)[command.id] ?? [] {
-                    if let result = press(candidate) { return result }
-                }
-                return false
+                execute(command, targets: targets, pid: pid, chromium: chromium)
             }
         }
+        if let playback { actions.insert(playback, at: 0) }
+        return actions
+    }
+
+    private static func execute(_ command: Command, targets: [String: [Target]], pid: pid_t, chromium: Bool) -> Bool {
+        guard canAct(on: pid), !chromium || !command.editsText || editingContext(in: pid).allows(command)
+        else { return false }
+
+        var attempted: [AXUIElement] = []
+        func press(_ candidate: Target) -> Bool? {
+            guard canAct(on: pid), targetIsCurrent(candidate, command: command, pid: pid),
+                  !attempted.contains(where: { CFEqual($0, candidate.element) })
+            else { return nil }
+            attempted.append(candidate.element)
+            _ = AXUIElementSetMessagingTimeout(candidate.element, 0.25)
+            switch AXUIElementPerformAction(candidate.element, kAXPressAction as CFString) {
+            case .success: return true
+            case .invalidUIElement, .actionUnsupported, .notImplemented: return nil
+            default: return false
+            }
+        }
+
+        for candidate in targets[command.id] ?? [] {
+            if let result = press(candidate) { return result }
+        }
+        for candidate in discover(in: pid, chromium: chromium, commands: [command])[command.id] ?? [] {
+            if let result = press(candidate) { return result }
+        }
+        return false
     }
 
     private struct Target {
@@ -193,10 +246,10 @@ enum BarActions {
         return EditingContext(editable: editable, hasSelection: range.length > 0)
     }
 
-    private static func discover(in pid: pid_t, chromium: Bool, only command: Command? = nil) -> [String: [Target]] {
+    private static func discover(in pid: pid_t, chromium: Bool, commands requestedCommands: [Command]? = nil) -> [String: [Target]] {
         let root = AXUIElementCreateApplication(pid)
         _ = AXUIElementSetMessagingTimeout(root, 0.05)
-        var scope = command.map { [$0] } ?? commands
+        var scope = requestedCommands ?? commands
         if chromium, scope.contains(where: \.editsText) {
             let context = editingContext(in: pid)
             scope.removeAll { $0.editsText && !context.allows($0) }
@@ -217,10 +270,15 @@ enum BarActions {
                   let role = values[0] as? String, role == (fromToolbar ? kAXButtonRole : kAXMenuItemRole),
                   (values[1] as? Bool) == true else { return }
 
-            for title in values.dropFirst(2).compactMap({ $0 as? String }) {
+            let labels = values.dropFirst(2).compactMap { $0 as? String }
+            let hasExplicitTransport = labels.contains { title in
+                scope.contains { ($0.id == "play" || $0.id == "pause") && $0.matches(normalized(title)) }
+            }
+            for title in labels {
                 let label = normalized(title)
                 guard let match = scope.first(where: {
                     (!fromToolbar || $0.canUseToolbar) && $0.matches(label)
+                        && (!hasExplicitTransport || $0.id != playbackID)
                         && (!chromium || fromToolbar || $0.belongsToBrowserMenu(menuTitle))
                 }), targets[match.id, default: []].count < 2 else { continue }
                 if !fromToolbar, let submenu = children(of: item, limit: 1).first,
@@ -239,7 +297,8 @@ enum BarActions {
             }
         }
 
-        if scope.contains(where: \.canUseToolbar), let window = elementAttribute(root, kAXFocusedWindowAttribute) {
+        if scope.contains(where: \.canUseToolbar),
+           let window = elementAttribute(root, kAXFocusedWindowAttribute) {
             let deadline = ProcessInfo.processInfo.systemUptime + 0.045
             var toolbars: [AXUIElement]
             if let toolbar = elementAttribute(window, "AXToolbar") {
@@ -261,6 +320,31 @@ enum BarActions {
                     pending.append(contentsOf: children(of: item, limit: min(12, 48 - pending.count)))
                 }
             }
+        }
+
+        let transport = scope.filter { playbackCommandIDs.contains($0.id) }
+        if !transport.isEmpty, !transport.contains(where: { targets[$0.id]?.isEmpty == false }),
+           MediaTimeline.isKnownPlayer(pid: pid),
+           let window = elementAttribute(root, kAXFocusedWindowAttribute) {
+            let deadline = ProcessInfo.processInfo.systemUptime + 0.045
+            var pending = children(of: window, limit: 24)
+            var index = 0
+            let originalScope = scope
+            scope = transport
+            while index < pending.count, index < 60, ProcessInfo.processInfo.systemUptime < deadline {
+                let item = pending[index]
+                index += 1
+                _ = AXUIElementSetMessagingTimeout(item, 0.025)
+                switch attribute(item, kAXRoleAttribute) as? String {
+                case kAXButtonRole:
+                    collect(item, window: window, deadline: deadline)
+                case kAXGroupRole, kAXScrollAreaRole, kAXSplitGroupRole, "AXWebArea", "AXVideo", "AXAudio", "AXMediaPlayer":
+                    pending.append(contentsOf: children(of: item, limit: 16))
+                default:
+                    break
+                }
+            }
+            scope = originalScope
         }
 
         guard let menuBar = elementAttribute(root, kAXMenuBarAttribute) else { return targets }
@@ -344,9 +428,9 @@ enum BarActions {
         Command(id: "forward", symbol: "chevron.right", names: ["forward", "go forward", "go to next page", "go to the next page", "前进"]),
         Command(id: "reload", symbol: "arrow.clockwise", names: ["reload", "reload page", "reload this page", "refresh", "refresh page", "refresh this page", "刷新", "重新载入", "重新载入页面"]),
         Command(id: "stop-loading", symbol: "xmark", names: ["stop loading", "stop loading this page", "停止载入"]),
-        Command(id: "play", symbol: "play", names: ["play", "播放"]),
-        Command(id: "pause", symbol: "pause", names: ["pause", "暂停"]),
-        Command(id: "play-pause", symbol: "playpause", names: ["play/pause", "play / pause", "播放/暂停"]),
+        Command(id: "play", symbol: "play", names: ["play", "resume", "resume playback", "play (k)", "播放", "继续播放", "繼續播放"]),
+        Command(id: "pause", symbol: "pause", names: ["pause", "pause playback", "pause track", "pause (k)", "暂停", "暫停", "暂停播放", "暫停播放"]),
+        Command(id: "play-pause", symbol: "playpause", names: ["play/pause", "play / pause", "play or pause", "播放/暂停", "播放／暫停"]),
         Command(id: "next-track", symbol: "forward.end", names: ["next track", "next song", "skip to next track", "下一首"]),
         Command(id: "previous-track", symbol: "backward.end", names: ["previous track", "previous song", "skip to previous track", "上一首"]),
         Command(id: "new-tab", symbol: "plus.square.on.square", names: ["new tab", "open a new tab", "新建标签页", "新建标签"]),
