@@ -154,14 +154,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
     private func checkAutomatically() {
         guard AppUpdates.shouldCheckAutomatically() else { return }
-        checkForUpdates(manually: false)
+        performUpdateCheck(manually: false)
     }
 
     @objc private func checkForUpdates() {
-        checkForUpdates(manually: true)
+        performUpdateCheck(manually: true)
     }
 
-    private func checkForUpdates(manually: Bool) {
+    private func performUpdateCheck(manually: Bool) {
         if manually, let pending = AppUpdates.pending(), !updateBusy {
             offerUpdate(pending)
             return
