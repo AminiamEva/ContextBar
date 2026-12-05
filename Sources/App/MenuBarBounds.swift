@@ -50,6 +50,7 @@ enum MenuBarBounds {
         else { return [] }
 
         let statusLevel = Int(CGWindowLevelForKey(.statusWindow))
+        let menuLevel = Int(CGWindowLevelForKey(.mainMenuWindow))
         let anchorLayer = windows.first {
             ($0[kCGWindowNumber as String] as? Int) == anchorWindow
                 && ($0[kCGWindowOwnerPID as String] as? Int) == Int(getpid())
@@ -69,10 +70,43 @@ enum MenuBarBounds {
                   abs(rectangle.midY - menuBar.midY) <= menuBar.height * 0.75
             else { continue }
             let knownItem = inventory?.contains(number.uint32Value) == true
-            let statusWindow = layer >= statusLevel || (anchorLayer == layer && rectangle.midX >= menuBar.midX)
+            let statusWindow = layer >= statusLevel
+                || (rectangle.minX >= menuBar.midX && (layer >= menuLevel || anchorLayer == layer))
             if knownItem || statusWindow { rectangles.append(rectangle) }
         }
+        rectangles.append(contentsOf: systemExtras(in: menuBar, desktopTop: desktopTop))
         return rectangles
+    }
+
+    private static func systemExtras(in bar: CGRect, desktopTop: CGFloat) -> [CGRect] {
+        let bundles = ["com.apple.controlcenter", "com.apple.systemuiserver"]
+        return bundles.flatMap { bundle -> [CGRect] in
+            guard let process = NSRunningApplication.runningApplications(withBundleIdentifier: bundle).first else { return [] }
+            let root = AXUIElementCreateApplication(process.processIdentifier)
+            _ = AXUIElementSetMessagingTimeout(root, 0.025)
+            let deadline = ProcessInfo.processInfo.systemUptime + 0.05
+            var elements: [AXUIElement] = []
+            for attribute in ["AXExtrasMenuBar", kAXMenuBarAttribute] {
+                var raw: CFTypeRef?
+                guard AXUIElementCopyAttributeValue(root, attribute as CFString, &raw) == .success,
+                      let raw, CFGetTypeID(raw) == AXUIElementGetTypeID() else { continue }
+                let menu = unsafeDowncast(raw, to: AXUIElement.self)
+                _ = AXUIElementSetMessagingTimeout(menu, 0.02)
+                var children: CFArray?
+                if AXUIElementCopyAttributeValues(menu, kAXChildrenAttribute as CFString, 0, 40, &children) == .success,
+                   let children = children as? [AXUIElement] {
+                    elements.append(contentsOf: children)
+                }
+            }
+            return elements.compactMap { item in
+                guard ProcessInfo.processInfo.systemUptime < deadline else { return nil }
+                _ = AXUIElementSetMessagingTimeout(item, 0.015)
+                guard let rectangle = frame(of: item).map({ appKitRect($0, desktopTop: desktopTop) }),
+                      rectangle.intersects(bar), rectangle.width > 0, rectangle.width <= 160,
+                      rectangle.height <= bar.height + 14 else { return nil }
+                return rectangle
+            }
+        }
     }
 
     private static func frame(of element: AXUIElement) -> CGRect? {

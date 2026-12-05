@@ -1,3 +1,5 @@
+import Foundation
+
 enum ContactFrame {
     case lifted
     case ambiguous
@@ -62,5 +64,35 @@ struct TrackpadTracking {
         observedLift = false
         selection = nil
         position = nil
+    }
+}
+
+
+// A short, nearly stationary contact is a tap. Lifting after a slide only ends selection.
+struct TrackpadTap {
+    private var start: (x: Float, y: Float, time: TimeInterval)?
+    private var cancelled = false
+
+    mutating func contact(x: Float, y: Float, selected: Bool, at time: TimeInterval) {
+        guard selected, !cancelled else { return }
+        if let start {
+            if abs(x - start.x) > 0.032 || abs(y - start.y) > 0.032 { cancel() }
+        } else {
+            start = (x, y, time)
+        }
+    }
+
+    mutating func cancel() {
+        cancelled = true
+        start = nil
+    }
+
+    mutating func lift(at time: TimeInterval) -> Bool {
+        defer {
+            cancelled = false
+            start = nil
+        }
+        guard let start else { return false }
+        return !cancelled && (0.018...0.24).contains(time - start.time)
     }
 }

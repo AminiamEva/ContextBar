@@ -54,6 +54,9 @@ final class MenuBarOverlay: NSObject {
 
     var usesContinuousInput: Bool { timelineEnabled }
     private var refreshTimer: Timer?
+    private var occupancyTimer: Timer?
+    private var lastMediaProbe: TimeInterval = 0
+    private var verifyOccupancy: (() -> Void)?
     private var sessionActive = true
     private var sleeping = false
     private var optionDown = false
@@ -243,7 +246,12 @@ final class MenuBarOverlay: NSObject {
 
     private func hideStrip(keepingPanels: Bool = false) {
         layoutDidInvalidate?()
-        if !keepingPanels { panels.forEach { $0.orderOut(nil) } }
+        if !keepingPanels {
+            panels.forEach { $0.orderOut(nil) }
+            occupancyTimer?.invalidate()
+            occupancyTimer = nil
+            verifyOccupancy = nil
+        }
         compactItem?.isVisible = false
         compactButtons.forEach { $0.isVisible = false }
         draggingSystemSlider = false
@@ -387,7 +395,35 @@ final class MenuBarOverlay: NSObject {
             return
         }
 
-        let spans = MenuBarGeometry.availableSpans(in: bar, after: menus, before: items, excluding: cutout, cutoutPadding: 2)
+        verifyOccupancy = { [weak self, weak anchorWindow] in
+            guard let self, let anchorWindow, let layout = self.displayedInlineLayout else { return }
+            let frame = anchorWindow.convertToScreen(self.anchor.convert(self.anchor.bounds, to: nil))
+            let occupied = MenuBarBounds.statusRects(anchorWindow: anchorWindow.windowNumber, anchorFrame: frame,
+                                                     menuBar: bar, desktopTop: desktopTop,
+                                                     excludingWindows: Set(self.panels.map(\.windowNumber)))
+            if occupied.contains(where: { item in
+                layout.slices.contains { $0.frame.intersects(item.insetBy(dx: -6, dy: 0)) }
+            }) {
+                self.refreshNow()
+                return
+            }
+
+            let now = ProcessInfo.processInfo.systemUptime
+            if self.timeline == nil, self.systemSlider == nil, !self.previewTimeline,
+               !self.showsSystemControls, !self.optionDown, now - self.lastMediaProbe >= 3,
+               let app = self.actionApplication, !app.isTerminated {
+                self.lastMediaProbe = now
+                if MediaTimeline.findAvailable(for: app) != nil { self.refreshNow() }
+            }
+        }
+        if occupancyTimer == nil {
+            let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in self?.verifyOccupancy?() }
+            timer.tolerance = 0.25
+            occupancyTimer = timer
+            RunLoop.main.add(timer, forMode: .common)
+        }
+
+        let spans = MenuBarGeometry.availableSpans(in: bar, after: menus, before: items, excluding: cutout, cutoutPadding: 2, statusPadding: 28)
             .map { CGRect(x: $0.minX, y: anchorFrame.midY - anchorFrame.height / 2,
                           width: $0.width, height: anchorFrame.height) }
         if let layout = MenuBarGeometry.timeline(in: spans, requireSplit: requireSplit) {
@@ -403,7 +439,7 @@ final class MenuBarOverlay: NSObject {
                 statusMessage = "Timeline preview. Drag it or hold Option and slide along the top of the trackpad."
                 return
             }
-            if systemSlider == nil, !showsSystemControls, let player = MediaTimeline.find(in: frontmost), let progress = player.progress {
+            if systemSlider == nil, !showsSystemControls, let player = MediaTimeline.findAvailable(for: frontmost), let progress = player.progress {
                 if let timeline, timeline.matches(player), displayedInlineLayout == layout {
                     committedProgress = progress
                     refreshProgress()
@@ -475,7 +511,7 @@ final class MenuBarOverlay: NSObject {
                 return
             }
             if systemSlider == nil, !showsSystemControls, AXIsProcessTrusted(), let app,
-               let player = MediaTimeline.find(in: app), let progress = player.progress {
+               let player = MediaTimeline.findAvailable(for: app), let progress = player.progress {
                 observeTimeline(player)
                 showCompact(layout, progress: progress)
                 statusMessage = "Playback timeline is in the compact menu bar strip."
@@ -615,7 +651,11 @@ final class MenuBarOverlay: NSObject {
         movePointer(in: layout, x: spans[1].midX, commit: true)
         return segments.count == 2 && committedProgress == 0.75 && pointerProgress == nil
             && MediaTimeline.isPlaybackLabel("Seek slider") && MediaTimeline.isPlaybackLabel("Playback position")
-            && !MediaTimeline.isPlaybackLabel("Volume") && !MediaTimeline.isPlaybackLabel("Brightness")
+            && MediaTimeline.isPlaybackLabel("Audio progress")
+            && MediaTimeline.isPlaybackLabel("Position", audioPlayer: true)
+            && !MediaTimeline.isPlaybackLabel("Position")
+            && !MediaTimeline.isPlaybackLabel("Volume progress", audioPlayer: true)
+            && !MediaTimeline.isPlaybackLabel("Brightness")
     }
 
     private func showCompact(_ layout: StripLayout, progress: CGFloat?) {

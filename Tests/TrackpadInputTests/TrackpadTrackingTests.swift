@@ -2,6 +2,31 @@
 import XCTest
 
 final class TrackpadTrackingTests: XCTestCase {
+    func testOnlyShortStationaryTopContactConfirmsOnLift() {
+        var tap = TrackpadTap()
+        tap.contact(x: 0.3, y: 0.94, selected: true, at: 1)
+        tap.contact(x: 0.31, y: 0.94, selected: true, at: 1.05)
+        XCTAssertTrue(tap.lift(at: 1.08))
+        XCTAssertFalse(tap.lift(at: 1.09))
+
+        tap.contact(x: 0.3, y: 0.94, selected: true, at: 2)
+        tap.contact(x: 0.6, y: 0.94, selected: true, at: 2.05)
+        XCTAssertFalse(tap.lift(at: 2.08))
+
+        tap.contact(x: 0.3, y: 0.5, selected: false, at: 3)
+        XCTAssertFalse(tap.lift(at: 3.08))
+    }
+
+    func testPhysicalPressPreventsSecondActionFromTheSameTap() {
+        var tap = TrackpadTap()
+        tap.contact(x: 0.3, y: 0.94, selected: true, at: 1)
+        tap.cancel()
+        tap.contact(x: 0.3, y: 0.94, selected: true, at: 1.04)
+        XCTAssertFalse(tap.lift(at: 1.07))
+        tap.contact(x: 0.3, y: 0.94, selected: true, at: 2)
+        XCTAssertTrue(tap.lift(at: 2.1))
+    }
+
     func testAlignedTouchDecodesAfterHoverEvenWhenPathIDLooksLikeTouchState() {
         var record = [UInt8](repeating: 0, count: 40)
         var tracker = TrackpadTracking(topFraction: 0.12, controlCount: 4)

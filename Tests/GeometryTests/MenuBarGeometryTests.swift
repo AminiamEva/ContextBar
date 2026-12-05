@@ -75,6 +75,18 @@ final class MenuBarGeometryTests: XCTestCase {
         XCTAssertEqual(layout.logicalWidth, 9 * 42)
     }
 
+    func testRightSideReservesRoomForOneExtraSystemIcon() throws {
+        let screen = CGRect(x: 0, y: 0, width: 1710, height: 34)
+        let cutout = CGRect(x: 755, y: 0, width: 200, height: 34)
+        let menus = [CGRect(x: 0, y: 0, width: 590, height: 34)]
+        let anchor = CGRect(x: 1228, y: 0, width: 24, height: 34)
+        let spans = MenuBarGeometry.availableSpans(in: screen, after: menus, before: [anchor],
+                                                   excluding: cutout, cutoutPadding: 2, statusPadding: 28)
+        let layout = try XCTUnwrap(MenuBarGeometry.buttons(in: spans, count: 8, requireSplit: true))
+        XCTAssertEqual(layout.slices[1].frame.minX, cutout.maxX + 2)
+        XCTAssertLessThanOrEqual(layout.slices[1].frame.maxX, anchor.minX - 28)
+    }
+
     func testTimelineJoinsAtSameLogicalPositionAndSkipsNotch() throws {
         let layout = try XCTUnwrap(MenuBarGeometry.timeline(in: spans(notch: notch)))
         let left = layout.slices[0].frame

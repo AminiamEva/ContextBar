@@ -26,7 +26,8 @@ public enum MenuBarGeometry {
         before statusItems: [CGRect],
         excluding cutout: CGRect?,
         padding: CGFloat = 6,
-        cutoutPadding: CGFloat? = nil
+        cutoutPadding: CGFloat? = nil,
+        statusPadding: CGFloat? = nil
     ) -> [CGRect] {
         let menus = applicationMenus.filter { $0.intersects(menuBar) }
         let status = statusItems.filter { $0.intersects(menuBar) }
@@ -44,7 +45,7 @@ public enum MenuBarGeometry {
             let menuEnd = menus.filter { $0.intersects(region) }.map(\.maxX).max()
             let statusStart = status.filter { $0.intersects(region) }.map(\.minX).min()
             let start = max(left + leftInset, menuEnd.map { $0 + padding } ?? left)
-            let end = min(right - rightInset, statusStart.map { $0 - padding } ?? right)
+            let end = min(right - rightInset, statusStart.map { $0 - (statusPadding ?? padding) } ?? right)
             guard end > start else { return nil }
             return CGRect(x: start, y: region.minY, width: end - start, height: region.height)
         }

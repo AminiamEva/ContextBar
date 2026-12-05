@@ -10,6 +10,7 @@ final class TrackpadPressMonitor {
     private var armed = false
     private var drainTimer: Timer?
     var acceptsUnmarkedPress = false
+    var claimTaggedTapEvent: (() -> Bool)?
     var unverifiedPress: (() -> Void)?
     var pressEnded: (() -> Void)?
     var prepareAction: (() -> (() -> Void)?)?
@@ -80,8 +81,12 @@ final class TrackpadPressMonitor {
                 return false
             }
             let number = eventNumber(event, appKitEvent: appKitEvent)
-            guard number >= 0, let action = prepareAction?(), buttons.begin(number: number)
-            else { return false }
+            guard number >= 0 else { return false }
+            if touch, claimTaggedTapEvent?() == true, buttons.begin(number: number) {
+                watchForLostRelease()
+                return true
+            }
+            guard let action = prepareAction?(), buttons.begin(number: number) else { return false }
 
             watchForLostRelease()
             DispatchQueue.main.async { action() }

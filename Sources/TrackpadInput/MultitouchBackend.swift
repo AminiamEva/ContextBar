@@ -27,9 +27,14 @@ public final class MultitouchBackend {
         return frameReceiver.currentSelection
     }
 
+    public func claimPhysicalPress() { frameReceiver.claimPhysicalPress() }
+
+    public func claimRecentTapEvent() -> Bool { frameReceiver.claimRecentTapEvent() }
+
     deinit { stop() }
 
     public func start(topFraction: Float, controlCount: Int, continuous: Bool,
+                      onTap: @escaping (Int, Float) -> Void,
                       onPosition: @escaping (Int?, Float?, Bool) -> Void) -> StartResult {
         stop()
         guard let framework else { return .frameworkUnavailable }
@@ -42,7 +47,7 @@ public final class MultitouchBackend {
         deviceList = list
         activeDevice = device
         let token = frameReceiver.begin(topFraction: topFraction, controlCount: controlCount,
-                                        continuous: continuous, onPosition: onPosition)
+                                        continuous: continuous, onTap: onTap, onPosition: onPosition)
         framework.register(device, contactCallback, UnsafeMutableRawPointer(bitPattern: token))
         guard framework.start(device, 0) == 0 else {
             stop()
@@ -121,6 +126,9 @@ private final class FrameReceiver {
     private var token: UInt = 0
     private var tracking = TrackpadTracking(topFraction: 0.12, controlCount: 0)
     private var onPosition: ((Int?, Float?, Bool) -> Void)?
+    private var onTap: ((Int, Float) -> Void)?
+    private var tap = TrackpadTap()
+    private var recentTapTime: TimeInterval?
     private var sawTouchFrame = false
     private var hasContact = false
     private var continuous = false
@@ -149,13 +157,31 @@ private final class FrameReceiver {
         return (index, position)
     }
 
+    func claimPhysicalPress() {
+        lock.lock()
+        defer { lock.unlock() }
+        tap.cancel()
+    }
+
+    func claimRecentTapEvent() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard tracking.position == nil, let recentTapTime,
+              ProcessInfo.processInfo.systemUptime - recentTapTime < 0.18 else { return false }
+        self.recentTapTime = nil
+        return true
+    }
+
     func begin(topFraction: Float, controlCount: Int, continuous: Bool,
-               onPosition: @escaping (Int?, Float?, Bool) -> Void) -> UInt {
+               onTap: @escaping (Int, Float) -> Void, onPosition: @escaping (Int?, Float?, Bool) -> Void) -> UInt {
         lock.lock()
         defer { lock.unlock() }
         token += 1
         tracking = TrackpadTracking(topFraction: topFraction, controlCount: controlCount)
         sawTouchFrame = false
+        tap = TrackpadTap()
+        recentTapTime = nil
+        self.onTap = onTap
         hasContact = false
         deliveryPending = false
         lastContactFrame = nil
@@ -167,6 +193,8 @@ private final class FrameReceiver {
     func end() {
         lock.lock()
         onPosition = nil
+        onTap = nil
+        recentTapTime = nil
         lastContactFrame = nil
         lock.unlock()
     }
@@ -180,13 +208,26 @@ private final class FrameReceiver {
         let previousPosition = tracking.position
         let previouslyHadContact = hasContact
         let frame = ContactFrame.decode(data, count: count)
+        let now = ProcessInfo.processInfo.systemUptime
+        tracking.receive(frame)
         switch frame {
-        case .contact, .ambiguous: hasContact = true
-        case .lifted: hasContact = false
+        case let .contact(_, x, y, _):
+            hasContact = true
+            tap.contact(x: x, y: y, selected: tracking.position != nil, at: now)
+        case .ambiguous:
+            hasContact = true
+            tap.cancel()
+        case .lifted:
+            hasContact = false
+            if tap.lift(at: now), let previousSelection, let previousPosition {
+                recentTapTime = now
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.01) { [self] in
+                    deliverTap(token: token, index: previousSelection, position: previousPosition)
+                }
+            }
         }
         if hasContact { sawTouchFrame = true }
-        tracking.receive(frame)
-        lastContactFrame = tracking.position == nil ? nil : ProcessInfo.processInfo.systemUptime
+        lastContactFrame = tracking.position == nil ? nil : now
         guard !deliveryPending,
               previouslyHadContact != hasContact || previousSelection != tracking.selection
                   || (continuous && previousPosition != tracking.position)
@@ -194,6 +235,13 @@ private final class FrameReceiver {
 
         deliveryPending = true
         DispatchQueue.main.async { [self] in deliver(token: token) }
+    }
+
+    private func deliverTap(token: UInt, index: Int, position: Float) {
+        lock.lock()
+        let action = token == self.token ? onTap : nil
+        lock.unlock()
+        action?(index, position)
     }
 
     private func deliver(token: UInt) {

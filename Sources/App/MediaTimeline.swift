@@ -6,6 +6,7 @@ final class MediaTimeline {
     private let element: AXUIElement
     private let pid: pid_t
     private let window: AXUIElement
+    private let backgroundAudio: Bool
     private var progressTimer: Timer?
     private var observer: AXObserver?
     private var progressNotificationPending = false
@@ -18,17 +19,44 @@ final class MediaTimeline {
         "com.brave.Browser", "org.mozilla.firefox", "org.videolan.vlc", "com.colliderli.iina"
     ]
 
-    static func find(in application: NSRunningApplication) -> MediaTimeline? {
-        guard let bundle = application.bundleIdentifier, players.contains(bundle) else { return nil }
+    private static let audioPlayers: Set<String> = [
+        "com.apple.Music", "com.apple.podcasts", "com.spotify.client", "com.netease.163music",
+        "com.tencent.QQMusicMac"
+    ]
+
+    static func findAvailable(for application: NSRunningApplication) -> MediaTimeline? {
+        if let foreground = find(in: application, backgroundAudio: false) { return foreground }
+        let candidates = NSWorkspace.shared.runningApplications.filter {
+            $0.processIdentifier != application.processIdentifier
+                && ($0.bundleIdentifier.map(audioPlayers.contains) ?? false)
+                && !$0.isTerminated
+        }
+        guard candidates.count <= 3 else { return nil }
+        var playing: MediaTimeline?
+        for candidate in candidates {
+            guard let current = find(in: candidate, backgroundAudio: true) else { continue }
+            guard playing == nil else { return nil }
+            playing = current
+        }
+        return playing
+    }
+
+    private static func find(in application: NSRunningApplication, backgroundAudio: Bool) -> MediaTimeline? {
+        guard let bundle = application.bundleIdentifier,
+              players.contains(bundle) || audioPlayers.contains(bundle) else { return nil }
+        let knownAudioPlayer = audioPlayers.contains(bundle)
         let pid = application.processIdentifier
         let root = AXUIElementCreateApplication(pid)
         _ = AXUIElementSetMessagingTimeout(root, 0.04)
-        guard let window = elementAttribute(root, kAXFocusedWindowAttribute) else { return nil }
+        guard let window = elementAttribute(root, kAXFocusedWindowAttribute)
+            ?? (knownAudioPlayer ? elementAttribute(root, kAXMainWindowAttribute) : nil) else { return nil }
 
         let deadline = ProcessInfo.processInfo.systemUptime + 0.075
         var queue = [window]
         var pageQueue: [AXUIElement] = []
         var inspected = 0
+        var seekControl: AXUIElement?
+        var playbackActive = !backgroundAudio
         let skippedRoles: Set<String> = [
             kAXToolbarRole, kAXMenuBarRole, kAXMenuRole, kAXMenuItemRole, kAXScrollBarRole,
             kAXButtonRole, kAXStaticTextRole, kAXTextFieldRole, "AXLink", kAXImageRole
@@ -40,13 +68,21 @@ final class MediaTimeline {
             inspected += 1
             _ = AXUIElementSetMessagingTimeout(item, 0.025)
             guard let role = attribute(item, kAXRoleAttribute) as? String else { continue }
-            if role == kAXSliderRole {
-                if isPlaybackSlider(item), let timeline = MediaTimeline(element: item, pid: pid, window: window) {
-                    return timeline
-                }
-                continue
+            if role == kAXSliderRole, seekControl == nil, isPlaybackSlider(item, audioPlayer: knownAudioPlayer),
+               canSeek(item) {
+                seekControl = item
             }
-            guard !skippedRoles.contains(role) else { continue }
+            if backgroundAudio, !playbackActive, role == kAXButtonRole {
+                playbackActive = visibleLabels(item).contains {
+                    let title = $0.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+                    return ["pause", "pause playback", "pause track", "暂停", "暫停", "暂停播放", "暫停播放"].contains(title)
+                }
+            }
+            if playbackActive, let seekControl {
+                return MediaTimeline(element: seekControl, pid: pid, window: window, backgroundAudio: backgroundAudio)
+            }
+            let nativeToolbar = knownAudioPlayer && role == kAXToolbarRole
+            guard role != kAXSliderRole, nativeToolbar || !skippedRoles.contains(role) else { continue }
             var children: CFArray?
             guard AXUIElementCopyAttributeValues(item, kAXChildrenAttribute as CFString,
                                                   0, 24, &children) == .success,
@@ -60,34 +96,49 @@ final class MediaTimeline {
         return nil
     }
 
-    private static func isPlaybackSlider(_ element: AXUIElement) -> Bool {
+    private static func visibleLabels(_ element: AXUIElement) -> [String] {
         guard (attribute(element, "AXHidden") as? Bool) != true,
-              (attribute(element, kAXEnabledAttribute) as? Bool) != false else { return false }
+              (attribute(element, kAXEnabledAttribute) as? Bool) != false else { return [] }
         let fields = [kAXTitleAttribute, kAXDescriptionAttribute, kAXIdentifierAttribute, kAXHelpAttribute]
-        return fields.contains { field in
-            guard let name = attribute(element, field) as? String else { return false }
-            return isPlaybackLabel(name)
-        }
+        return fields.compactMap { attribute(element, $0) as? String }
     }
 
-    static func isPlaybackLabel(_ name: String) -> Bool {
+    private static func isPlaybackSlider(_ element: AXUIElement, audioPlayer: Bool) -> Bool {
+        let labels = visibleLabels(element)
+        guard !labels.contains(where: { isVolumeLabel($0) }) else { return false }
+        return labels.contains { isPlaybackLabel($0, audioPlayer: audioPlayer) }
+    }
+
+    private static func isVolumeLabel(_ name: String) -> Bool {
+        let name = name.lowercased()
+        return ["volume", "brightness", "音量", "亮度"].contains { name.contains($0) }
+    }
+
+    static func isPlaybackLabel(_ name: String, audioPlayer: Bool = false) -> Bool {
         let label = name.lowercased().replacingOccurrences(of: "-", with: " ")
             .replacingOccurrences(of: "_", with: " ")
             .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !isVolumeLabel(label) else { return false }
         let controls = ["seek", "scrub", "playback position", "playback progress", "playback time", "video progress",
-                        "media progress", "time slider", "elapsed time", "播放进度", "播放位置", "時間軸", "时间轴",
-                        "播放進度", "视频进度", "影片進度"]
+                        "media progress", "time slider", "elapsed time", "audio progress", "audio position",
+                        "track position", "track progress", "change progress", "播放进度", "播放位置", "時間軸",
+                        "时间轴", "播放進度", "视频进度", "影片進度", "歌曲进度", "曲目进度"]
         return controls.contains { label.contains($0) }
             || label == "timeline" || label == "playhead"
+            || (audioPlayer && ["progress", "position", "song progress", "进度", "進度"].contains(label))
     }
 
-    private init?(element: AXUIElement, pid: pid_t, window: AXUIElement) {
+    private static func canSeek(_ element: AXUIElement) -> Bool {
         var writable = DarwinBoolean(false)
-        guard AXUIElementIsAttributeSettable(element, kAXValueAttribute as CFString, &writable) == .success,
-              writable.boolValue, Self.readPosition(element) != nil else { return nil }
+        return AXUIElementIsAttributeSettable(element, kAXValueAttribute as CFString, &writable) == .success
+            && writable.boolValue && readPosition(element) != nil
+    }
+
+    private init(element: AXUIElement, pid: pid_t, window: AXUIElement, backgroundAudio: Bool) {
         self.element = element
         self.pid = pid
         self.window = window
+        self.backgroundAudio = backgroundAudio
 
         var observer: AXObserver?
         if AXObserverCreate(pid, timelineObserverCallback, &observer) == .success, let observer,
@@ -118,10 +169,13 @@ final class MediaTimeline {
     }
 
     func seek(to fraction: CGFloat) -> Bool {
-        guard BarActions.canAct(on: pid), fraction.isFinite, (0...1).contains(fraction) else { return false }
+        guard fraction.isFinite, (0...1).contains(fraction),
+              AXIsProcessTrusted(), backgroundAudio || BarActions.canAct(on: pid) else { return false }
         let root = AXUIElementCreateApplication(pid)
         _ = AXUIElementSetMessagingTimeout(root, 0.05)
-        guard let focusedWindow = Self.elementAttribute(root, kAXFocusedWindowAttribute), CFEqual(window, focusedWindow),
+        let currentWindow = Self.elementAttribute(root, kAXFocusedWindowAttribute)
+            ?? (backgroundAudio ? Self.elementAttribute(root, kAXMainWindowAttribute) : nil)
+        guard let currentWindow, CFEqual(window, currentWindow),
               (Self.attribute(element, "AXHidden") as? Bool) != true,
               let position = Self.readPosition(element) else { return false }
         let value = NSNumber(value: position.lower + Double(fraction) * (position.upper - position.lower))

@@ -80,6 +80,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             overlay?.sliderActionFinished = { [weak self] title, accepted in
                 self?.actionFinished(title, accepted: accepted)
             }
+            pressMonitor.claimTaggedTapEvent = { [weak self] in self?.touchBackend.claimRecentTapEvent() == true }
             pressMonitor.prepareAction = { [weak self] in self?.prepareTrackpadPress() }
             pressMonitor.unverifiedPress = { [weak self] in
                 guard let self, self.modifierMonitor.optionDown, self.touchBackend.hasRecentContact else { return }
@@ -348,7 +349,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             trackpadProbe?.cancel()
             let result = touchBackend.start(topFraction: Float(topPercentage) / 100,
                                             controlCount: overlay.trackpadControlCount,
-                                            continuous: overlay.usesContinuousInput) { [weak self] index, position, touched in
+                                            continuous: overlay.usesContinuousInput,
+                                            onTap: { [weak self] index, position in
+                                                self?.performTrackpadTap(index: index, position: position)
+                                            }) { [weak self] index, position, touched in
                 guard let self, self.modifierMonitor.optionDown else { return }
                 self.updateTrackpadSelection(index, position: position, touched: touched)
             }
@@ -386,7 +390,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         touchConfirmation.updateContact(present: position != nil)
         if touchConfirmation.isReady {
             if pressMonitor.arm() {
-                trackpadStatus = "Selected: \(overlay?.selectedTitle ?? "Control"). Press the trackpad to use it."
+                trackpadStatus = "Selected: \(overlay?.selectedTitle ?? "Control"). Tap or press the trackpad to use it."
                 watchForLostTouch()
             } else {
                 trackpadStatus = "Touch detected. macOS did not enable trackpad click handling."
@@ -435,6 +439,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         overlay.setSelection(contact.index, position: contact.position)
         touchConfirmation.updateContact(present: true)
         guard let action = overlay.selectedAction(), touchConfirmation.confirm() else { return nil }
+        touchBackend.claimPhysicalPress()
 
         return { [weak self] in
             guard let self else { return }
@@ -444,6 +449,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             self.trackpadStatus = "Lift your finger to make another selection."
             self.updateStartupPanel()
         }
+    }
+
+    private func performTrackpadTap(index: Int, position: Float) {
+        guard modifierMonitor.optionDown, let overlay else { return }
+        overlay.setSelection(index, position: position)
+        guard let action = overlay.selectedAction() else { return }
+        action()
+        overlay.finishTrackpadDrag()
+        overlay.setSelection(nil, position: nil)
+        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+        trackpadStatus = "Trackpad tap handled."
+        updateStartupPanel()
     }
 
     @objc private func requestAccessibility() { openPrivacySettings(.accessibility) }
