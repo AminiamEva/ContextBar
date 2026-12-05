@@ -165,7 +165,8 @@ final class MediaTimeline {
     }
 
     func matches(_ other: MediaTimeline) -> Bool {
-        pid == other.pid && CFEqual(element, other.element)
+        pid == other.pid && backgroundAudio == other.backgroundAudio
+            && CFEqual(window, other.window) && CFEqual(element, other.element)
     }
 
     var progress: CGFloat? {
@@ -179,7 +180,7 @@ final class MediaTimeline {
         let root = AXUIElementCreateApplication(pid)
         _ = AXUIElementSetMessagingTimeout(root, 0.05)
         let currentWindow = Self.elementAttribute(root, kAXFocusedWindowAttribute)
-            ?? (backgroundAudio ? Self.elementAttribute(root, kAXMainWindowAttribute) : nil)
+            ?? Self.elementAttribute(root, kAXMainWindowAttribute)
         guard let currentWindow, CFEqual(window, currentWindow),
               (Self.attribute(element, "AXHidden") as? Bool) != true,
               let position = Self.readPosition(element) else { return false }
