@@ -76,6 +76,9 @@ final class MenuBarOverlay: NSObject {
 
     private var displayedActions: [BarAction] = []
     private var displayedInlineLayout: StripLayout?
+    private var displayedApplicationPID: pid_t?
+    private var displayedScreenFrame: CGRect?
+    private var retainBoundsUntil: TimeInterval?
 
     var trackpadControlCount: Int {
         if compactItem?.isVisible == true,
@@ -127,21 +130,31 @@ final class MenuBarOverlay: NSObject {
     }
 
     func invalidate(hideImmediately: Bool = false) {
-        if hideImmediately || !enabled || !sessionActive || sleeping { hideStrip() }
-        refreshTimer?.invalidate()
-        refreshTimer = nil
+        if hideImmediately || !enabled || !sessionActive || sleeping {
+            refreshTimer?.invalidate()
+            refreshTimer = nil
+            hideStrip()
+        }
         guard sessionActive, !sleeping else {
             statusMessage = "Menu bar display paused."
             return
         }
-        refreshTimer = Timer.scheduledTimer(timeInterval: 0.15, target: self,
-                                            selector: #selector(update(_:)), userInfo: nil, repeats: false)
+        scheduleRefresh(after: 0.09)
     }
 
-    func refreshNow() {
+    private func scheduleRefresh(after delay: TimeInterval) {
+        guard refreshTimer == nil else { return }
+        let timer = Timer(timeInterval: delay, target: self,
+                          selector: #selector(update(_:)), userInfo: nil, repeats: false)
+        timer.tolerance = 0.015
+        refreshTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
+    func refreshNow(allowBoundsRetry: Bool = true) {
         refreshTimer?.invalidate()
         refreshTimer = nil
-        updateLayout()
+        updateLayout(allowBoundsRetry: allowBoundsRetry)
     }
 
     func setExperimentalProgress(_ enabled: Bool) {
@@ -265,14 +278,21 @@ final class MenuBarOverlay: NSObject {
             occupancyTimer = nil
             verifyOccupancy = nil
         }
-        compactItem?.isVisible = false
-        compactButtons.forEach { $0.isVisible = false }
+        if compactItem?.isVisible == true { compactItem?.isVisible = false }
+        compactButtons.filter(\.isVisible).forEach { $0.isVisible = false }
+        clearInteraction()
+    }
+
+    private func clearInteraction() {
         draggingSystemSlider = false
         pendingSystemAdjustment = nil
         selection = nil
         timeline = nil
         displayedActions.removeAll(keepingCapacity: true)
         displayedInlineLayout = nil
+        displayedApplicationPID = nil
+        displayedScreenFrame = nil
+        retainBoundsUntil = nil
         timelineEnabled = false
         touchProgress = nil
         pointerProgress = nil
@@ -285,8 +305,9 @@ final class MenuBarOverlay: NSObject {
         if hasCompactControls,
            notification.name == NSWindow.didMoveNotification
              || notification.name == NSWindow.didChangeOcclusionStateNotification { return }
-        invalidate(hideImmediately: notification.name == NSWorkspace.activeSpaceDidChangeNotification
-            || notification.name == NSApplication.didChangeScreenParametersNotification)
+        let anchorHidden = notification.name == NSWindow.didChangeOcclusionStateNotification
+            && anchor.window?.occlusionState.contains(.visible) == false
+        invalidate(hideImmediately: notification.name == NSApplication.didChangeScreenParametersNotification || anchorHidden)
     }
 
     @objc private func sessionResigned(_ notification: Notification) {
@@ -316,7 +337,7 @@ final class MenuBarOverlay: NSObject {
         updateLayout()
     }
 
-    private func updateLayout() {
+    private func updateLayout(allowBoundsRetry: Bool = true) {
         let oldVersion = layoutVersion
         defer {
             if layoutVersion != oldVersion { layoutDidUpdate?() }
@@ -340,16 +361,20 @@ final class MenuBarOverlay: NSObject {
         }
         let requireSplit = lastDisplayRequiredSplit
         mediaControlsActive = !showsSystemControls && MediaTimeline.isMediaContext(for: frontmost)
-        statusMessage = "Accessibility is required to locate the app menus."
         var usingInline = false
+        var retainingInline = false
         defer {
-            if !usingInline {
-                hideStrip()
-                if !requireSplit { showCompact(for: frontmost) }
+            if !usingInline, !retainingInline {
+                if !requireSplit {
+                    showCompact(for: frontmost)
+                } else {
+                    hideStrip()
+                }
             }
         }
         guard AXIsProcessTrusted() else {
             focusObserver = nil
+            statusMessage = "Accessibility is required to locate the app menus."
             return
         }
         guard let frontmost,
@@ -398,27 +423,34 @@ final class MenuBarOverlay: NSObject {
                                                         bar: bar, rightLimit: cutout?.minX ?? anchorFrame.minX),
               menus.contains(where: { $0.intersects(bar) })
         else {
-            statusMessage = "Could not read the front app's menu bounds."
+            retainingInline = allowBoundsRetry && retryTransientBounds(on: screen)
+            if !retainingInline { statusMessage = "Could not read the front app's menu bounds." }
             return
         }
         let items = MenuBarBounds.statusRects(anchorWindow: anchorWindow.windowNumber, anchorFrame: anchorFrame,
                                              menuBar: bar, desktopTop: desktopTop,
-                                             excludingWindows: Set(panels.map(\.windowNumber)))
+                                             excludingWindows: ownStripWindowIDs)
         guard !items.isEmpty else {
-            statusMessage = "Could not read the system status item bounds."
+            retainingInline = allowBoundsRetry && retryTransientBounds(on: screen)
+            if !retainingInline { statusMessage = "Could not read the system status item bounds." }
             return
         }
 
+        retainBoundsUntil = nil
+        defer {
+            if usingInline { displayedScreenFrame = screen.frame }
+        }
         verifyOccupancy = { [weak self, weak anchorWindow] in
-            guard let self, let anchorWindow, let layout = self.displayedInlineLayout else { return }
+            guard let self, let anchorWindow, self.retainBoundsUntil == nil,
+                  let layout = self.displayedInlineLayout else { return }
             let frame = anchorWindow.convertToScreen(self.anchor.convert(self.anchor.bounds, to: nil))
             let occupied = MenuBarBounds.statusRects(anchorWindow: anchorWindow.windowNumber, anchorFrame: frame,
                                                      menuBar: bar, desktopTop: desktopTop,
-                                                     excludingWindows: Set(self.panels.map(\.windowNumber)))
+                                                     excludingWindows: self.ownStripWindowIDs)
             if occupied.contains(where: { item in
                 layout.slices.contains { $0.frame.intersects(item.insetBy(dx: -6, dy: 0)) }
             }) {
-                self.refreshNow()
+                self.refreshNow(allowBoundsRetry: false)
                 return
             }
 
@@ -494,6 +526,25 @@ final class MenuBarOverlay: NSObject {
             : "There is not enough room for inline controls. Open the ContextBar menu for actions."
     }
 
+    private var ownStripWindowIDs: Set<Int> {
+        var numbers = Set(panels.map(\.windowNumber))
+        numbers.formUnion(compactButtons.compactMap { $0.button?.window?.windowNumber })
+        if let number = compactItem?.button?.window?.windowNumber { numbers.insert(number) }
+        return numbers
+    }
+
+    private func retryTransientBounds(on screen: NSScreen) -> Bool {
+        guard displayedScreenFrame == screen.frame, let layout = displayedInlineLayout,
+              panels.prefix(layout.slices.count).allSatisfy(\.isVisible) else { return false }
+        let now = ProcessInfo.processInfo.systemUptime
+        let deadline = retainBoundsUntil ?? now + 0.18
+        guard now < deadline else { return false }
+        retainBoundsUntil = deadline
+        panels.forEach { $0.ignoresMouseEvents = true }
+        scheduleRefresh(after: min(0.065, deadline - now))
+        return true
+    }
+
     private func observeTimeline(_ player: any PlaybackTimeline) {
         timeline = player
         player.didChange = { [weak self, weak player] in
@@ -512,18 +563,20 @@ final class MenuBarOverlay: NSObject {
         let rect = CGRect(x: 0, y: 0, width: 146, height: height)
         if experimentalProgressEnabled, let layout = MenuBarGeometry.timeline(in: [rect]) {
             if let systemSlider, let value = systemSlider.value {
+                timeline = nil
                 showCompact(layout, progress: value)
                 statusMessage = "\(systemSlider.title) is in the compact menu bar strip."
                 return
             }
             if previewTimeline {
+                timeline = nil
                 showCompact(layout, progress: previewProgress)
                 statusMessage = "Timeline preview is in the compact menu bar strip."
                 return
             }
             if systemSlider == nil, !showsSystemControls, AXIsProcessTrusted(), let app,
                let player = MediaTimeline.findAvailable(for: app), let progress = player.progress {
-                observeTimeline(player)
+                if timeline?.matches(player) != true { observeTimeline(player) }
                 showCompact(layout, progress: progress)
                 statusMessage = "Playback timeline is in the compact menu bar strip."
                 return
@@ -549,26 +602,40 @@ final class MenuBarOverlay: NSObject {
     }
 
     private func showCompactButtons(_ actions: [BarAction]) {
+        let previous = hasCompactButtons ? compactButtonActions : []
+        let applicationPID = actionApplication?.processIdentifier
+        if previous.isEmpty {
+            hideStrip()
+        } else if displayedApplicationPID != applicationPID || previous.map(\.id) != actions.map(\.id) {
+            clearInteraction()
+        }
+
+        displayedApplicationPID = applicationPID
         displayedActions = actions
         timelineEnabled = false
         segments.removeAll(keepingCapacity: true)
         compactButtonActions = actions
         while compactButtons.count < actions.count {
-            compactButtons.append(NSStatusBar.system.statusItem(withLength: 44))
+            let item = NSStatusBar.system.statusItem(withLength: 44)
+            item.isVisible = false
+            compactButtons.append(item)
         }
         for (slot, item) in compactButtons.enumerated() {
-            item.isVisible = slot < actions.count
-            guard item.isVisible, let button = item.button else { continue }
+            let shouldShow = slot < actions.count
+            if !shouldShow {
+                if item.isVisible { item.isVisible = false }
+                continue
+            }
+            let wasVisible = item.isVisible
+            guard let button = item.button else { continue }
             let index = actions.count - 1 - slot
-            let action = actions[index]
+            let previousAction = slot < previous.count ? previous[previous.count - 1 - slot] : nil
             button.tag = index
-            button.image = action.icon(size: 16, weight: .medium)
-            button.title = button.image == nil ? String(action.title.prefix(2)) : ""
             button.imageScaling = .scaleNone
-            button.toolTip = action.title
-            button.setAccessibilityLabel(action.title)
+            button.presentStripAction(actions[index], replacing: previousAction, size: 16, animate: wasVisible)
             button.target = self
             button.action = #selector(performCompactAction(_:))
+            if !wasVisible { item.isVisible = true }
         }
         refreshSelection()
     }
@@ -609,13 +676,23 @@ final class MenuBarOverlay: NSObject {
         setSelection(1, position: 0.75)
         guard let press = selectedAction() else { return false }
         press()
-        return performed == ["first", "second", "second"]
+        let changed = BarAction(id: "third", symbol: "3.circle", title: "Third") {
+            performed.append("third")
+            return true
+        }
+        showCompactButtons([controls[0], changed])
+        let refreshed = compactButtons.prefix(controls.count)
+        guard refreshed.allSatisfy(\.isVisible), zip(refreshed, buttons).allSatisfy({ $0.0.button === $0.1 }),
+              let changedButton = refreshed.first?.button else { return false }
+        changedButton.performClick(nil)
+        return performed == ["first", "second", "second", "third"]
     }
 
-    func verifyUnchangedSplitReusesButtons() -> Bool {
+    func verifySplitPreservesControlsDuringRefresh() -> Bool {
         let spans = [CGRect(x: 10, y: 45, width: 90, height: 30),
                      CGRect(x: 120, y: 45, width: 90, height: 30)]
-        guard let layout = MenuBarGeometry.buttons(in: spans, count: 2, requireSplit: true)
+        guard let layout = MenuBarGeometry.buttons(in: spans, count: 2, requireSplit: true),
+              let expanded = MenuBarGeometry.buttons(in: spans, count: 3, requireSplit: true)
         else { return false }
         let original = actionInvoked
         defer {
@@ -623,23 +700,42 @@ final class MenuBarOverlay: NSObject {
             hideStrip()
             refreshNow()
         }
-        var executed: String?
+        var executed: [String] = []
         actionInvoked = { _ = $0.perform() }
         let left = BarAction(id: "left", symbol: "1.circle", title: "Left") { true }
         let right = BarAction(id: "right", symbol: "2.circle", title: "Right") { true }
         show(layout, progress: nil, actions: [left, right])
         let originalViews = segments
         let version = layoutVersion
-        let updatedRight = BarAction(id: right.id, symbol: right.symbol, title: right.title) {
-            executed = right.id
+        guard let button = segments.last?.subviews.first as? NSButton else { return false }
+        let sameRight = BarAction(id: right.id, symbol: right.symbol, title: right.title) {
+            executed.append("updated")
             return true
         }
-        show(layout, progress: nil, actions: [left, updatedRight])
-        guard layoutVersion == version, originalViews.count == 2, segments.count == 2,
-              zip(originalViews, segments).allSatisfy({ $0.0 === $0.1 }),
-              let button = segments[1].subviews.first as? NSButton else { return false }
+        show(layout, progress: nil, actions: [left, sameRight])
+        guard layoutVersion == version, button.layer?.animation(forKey: "strip-icon") == nil else { return false }
         button.performClick(nil)
-        return executed == right.id
+
+        let switchedRight = BarAction(id: "switched", symbol: "3.circle", title: "Switched") {
+            executed.append("switched")
+            return true
+        }
+        show(expanded, progress: nil, actions: [left, right, switchedRight])
+        guard layoutVersion != version, originalViews.count == 2, segments.count == 2,
+              zip(originalViews, segments).allSatisfy({ $0.0 === $0.1 }),
+              segments.last?.subviews.first === button,
+              panels.prefix(2).allSatisfy(\.isVisible),
+              let screen = NSScreen.screens.first else { return false }
+        button.performClick(nil)
+
+        displayedScreenFrame = screen.frame
+        guard retryTransientBounds(on: screen), panels.prefix(2).allSatisfy({
+            $0.isVisible && $0.ignoresMouseEvents
+        }) else { return false }
+        show(expanded, progress: nil, actions: [left, right, switchedRight])
+        return executed == ["updated", "switched"] && panels.prefix(2).allSatisfy {
+            $0.isVisible && !$0.ignoresMouseEvents
+        }
     }
 
     func verifyVideoTimelineContinuity() -> Bool {
@@ -677,6 +773,14 @@ final class MenuBarOverlay: NSObject {
 
     private func showCompact(_ layout: StripLayout, progress: CGFloat?) {
         guard let slice = layout.slices.first else { return }
+        if timelineEnabled, compactItem?.isVisible == true, let progress {
+            committedProgress = progress
+            refreshProgress()
+            return
+        }
+        let player = timeline
+        hideStrip()
+        timeline = player
         let item: NSStatusItem
         if let compactItem {
             item = compactItem
@@ -726,18 +830,13 @@ final class MenuBarOverlay: NSObject {
     }
 
     private func show(_ layout: StripLayout, progress: CGFloat?, actions: [BarAction] = []) {
-        if progress == nil, !timelineEnabled, displayedInlineLayout == layout,
-           actions.count == displayedActions.count,
-           zip(actions, displayedActions).allSatisfy({ current, shown in
-               current.id == shown.id && current.symbol == shown.symbol && current.title == shown.title
-           }) {
-            displayedActions = actions
-            segments.forEach { $0.updateActions(from: actions) }
-            return
-        }
-
-        hideStrip(keepingPanels: true)
+        let availableViews = progress == nil && !timelineEnabled && displayedInlineLayout != nil ? segments : []
+        let applicationPID = actionApplication?.processIdentifier
+        let sameInteraction = !availableViews.isEmpty && displayedInlineLayout == layout
+            && displayedApplicationPID == applicationPID && displayedActions.map(\.id) == actions.map(\.id)
+        if !sameInteraction { hideStrip(keepingPanels: true) }
         displayedInlineLayout = layout
+        displayedApplicationPID = applicationPID
         displayedActions = actions
         panels.dropFirst(layout.slices.count).forEach { $0.orderOut(nil) }
         timelineEnabled = progress != nil
@@ -757,8 +856,16 @@ final class MenuBarOverlay: NSObject {
                 firstControl = 0
                 controls = []
             }
-            let view = StripSegmentView(slice: slice, logicalWidth: layout.logicalWidth,
+            let panel = panels[index]
+            let view: StripSegmentView
+            if index < availableViews.count {
+                view = availableViews[index]
+                view.updateControls(slice: slice, logicalWidth: layout.logicalWidth, firstControl: firstControl,
+                                    controls: controls, animate: panel.isVisible)
+            } else {
+                view = StripSegmentView(slice: slice, logicalWidth: layout.logicalWidth,
                                         firstControl: firstControl, controls: controls, progress: progress)
+            }
             if let systemSlider, progress != nil { view.toolTip = systemSlider.title }
             view.actionInvoked = { [weak self] action in
                 guard let self, self.layoutVersion == version else { return }
@@ -769,10 +876,9 @@ final class MenuBarOverlay: NSObject {
                 self.movePointer(in: layout, x: x, commit: commit)
             }
             segments.append(view)
-            let panel = panels[index]
-            panel.ignoresMouseEvents = false
+            if panel.ignoresMouseEvents { panel.ignoresMouseEvents = false }
             if panel.frame != slice.frame { panel.setFrame(slice.frame, display: false) }
-            panel.contentView = view
+            if panel.contentView !== view { panel.contentView = view }
             if !panel.isVisible { panel.orderFrontRegardless() }
         }
         refreshSelection()

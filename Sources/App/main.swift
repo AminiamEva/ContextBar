@@ -854,7 +854,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             self.pressMonitor.disarm()
             let compactPassed = self.overlay?.verifyCompactButtonDispatch() == true
             let inlinePassed = self.verifyInlineButtonDispatch()
-            let stableSplitPassed = self.overlay?.verifyUnchangedSplitReusesButtons() == true
+            let stableSplitPassed = self.overlay?.verifySplitPreservesControlsDuringRefresh() == true
             let chromiumPassed = BarActions.verifyChromiumCommandMatching()
             let priorityPassed = BarActions.verifyStripOrdering()
             let updatePassed = AppUpdates.verifyReleaseSelection() && AppUpdates.verifyCheckFrequency()
@@ -883,7 +883,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
                 }
             }
             do {
-                try Data("ContextBar launched through Launch Services with a frontmost normal Status window\nInline and compact buttons executed their actions; selected trackpad action executed\nUnchanged split retained both views and executed the updated action\nChromium commands matched actionable menu and editing contexts\nExperimental progress is off by default and media actions have contextual priority\nClick compatibility and split video timeline passed\nRefresh updated permission status\nBoth settings actions opened and hid the status panel\n".utf8)
+                try Data("ContextBar launched through Launch Services with a frontmost normal Status window\nInline and compact buttons executed their actions; selected trackpad action executed\nSplit and compact buttons stayed visible during action and layout changes\nChromium commands matched actionable menu and editing contexts\nExperimental progress is off by default and media actions have contextual priority\nClick compatibility and split video timeline passed\nRefresh updated permission status\nBoth settings actions opened and hid the status panel\n".utf8)
                     .write(to: URL(fileURLWithPath: markerPath), options: .atomic)
                 NSApp.terminate(nil)
             } catch {

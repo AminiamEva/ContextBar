@@ -1,13 +1,14 @@
 import AppKit
 import CoreGraphics
 import Geometry
+import QuartzCore
 
 final class StripSegmentView: NSView {
-    private let slice: StripSlice
-    private let logicalWidth: CGFloat
-    private let firstControl: Int
-    private let buttons: [NSButton]
-    private var actions: [BarAction]
+    private var slice: StripSlice
+    private var logicalWidth: CGFloat
+    private var firstControl: Int
+    private var buttons: [StripButton] = []
+    private var actions: [BarAction] = []
     private var currentProgress: CGFloat?
     private var activeControl: Int?
     private var pointerTracking = false
@@ -23,25 +24,9 @@ final class StripSegmentView: NSView {
         self.logicalWidth = logicalWidth
         self.firstControl = firstControl
         self.currentProgress = progress
-        actions = controls
-        buttons = controls.enumerated().map { index, action in
-            let button = StripButton()
-            button.isBordered = false
-            button.image = action.icon(size: min(18, max(13, slice.frame.height * 0.53)), weight: .medium)
-            button.title = button.image == nil ? String(action.title.prefix(2)) : ""
-            button.imageScaling = .scaleNone
-            button.toolTip = action.title
-            button.setAccessibilityLabel(action.title)
-            button.tag = index
-            return button
-        }
         super.init(frame: CGRect(origin: .zero, size: slice.frame.size))
-        buttons.forEach { button in
-            button.target = self
-            button.action = #selector(invoke(_:))
-            addSubview(button)
-        }
-        needsLayout = true
+        updateControls(slice: slice, logicalWidth: logicalWidth, firstControl: firstControl,
+                       controls: controls, animate: false)
         toolTip = progress == nil ? nil : "Playback position"
     }
 
@@ -54,14 +39,51 @@ final class StripSegmentView: NSView {
             if !buttons.isEmpty { needsDisplay = true }
         }
         for (offset, icon) in buttons.enumerated() {
-            icon.contentTintColor = index == firstControl + offset ? .controlAccentColor
+            let tint: NSColor = index == firstControl + offset ? .controlAccentColor
                 : optionDown ? .labelColor : .secondaryLabelColor
+            if icon.contentTintColor != tint { icon.contentTintColor = tint }
         }
     }
 
-    func updateActions(from allActions: [BarAction]) {
-        actions = Array(allActions[firstControl..<(firstControl + actions.count)])
+    func updateControls(slice: StripSlice, logicalWidth: CGFloat, firstControl: Int,
+                        controls: [BarAction], animate: Bool) {
+        let geometryChanged = self.slice.frame.size != slice.frame.size || controls.count != buttons.count
+        let oldPointSize = iconPointSize(height: self.slice.frame.height)
+        let pointSize = iconPointSize(height: slice.frame.height)
+        self.slice = slice
+        self.logicalWidth = logicalWidth
+        self.firstControl = firstControl
+
+        while buttons.count > controls.count {
+            buttons.removeLast().removeFromSuperview()
+        }
+
+        for (index, action) in controls.enumerated() {
+            if index < buttons.count {
+                buttons[index].presentStripAction(action, replacing: actions[index], size: pointSize,
+                                                  sizeChanged: pointSize != oldPointSize, animate: animate)
+            } else {
+                let button = StripButton()
+                button.tag = index
+                button.target = self
+                button.action = #selector(invoke(_:))
+                button.isBordered = false
+                button.imageScaling = .scaleNone
+                button.wantsLayer = true
+                button.presentStripAction(action, replacing: nil, size: pointSize, animate: false)
+                buttons.append(button)
+                addSubview(button)
+            }
+        }
+
+        actions = controls
+        if geometryChanged {
+            needsLayout = true
+            needsDisplay = true
+        }
     }
+
+    private func iconPointSize(height: CGFloat) -> CGFloat { min(18, max(13, height * 0.53)) }
 
     func setProgress(_ progress: CGFloat) {
         guard progress != currentProgress else { return }
@@ -114,6 +136,7 @@ final class StripSegmentView: NSView {
     }
 
     @objc private func invoke(_ sender: NSButton) {
+        guard actions.indices.contains(sender.tag) else { return }
         actionInvoked?(actions[sender.tag])
     }
 
@@ -212,5 +235,32 @@ private final class StripButton: NSButton {
             NSBezierPath(roundedRect: bounds.insetBy(dx: 2, dy: 2), xRadius: 6, yRadius: 6).fill()
         }
         super.draw(dirtyRect)
+    }
+}
+
+
+extension NSButton {
+    func presentStripAction(_ action: BarAction, replacing previous: BarAction?, size: CGFloat,
+                            sizeChanged: Bool = false, animate: Bool) {
+        if previous?.title != action.title {
+            toolTip = action.title
+            setAccessibilityLabel(action.title)
+        }
+        let iconChanged = previous?.symbol != action.symbol
+        guard iconChanged || sizeChanged || (image == nil && previous?.title != action.title) else { return }
+
+        if iconChanged, previous != nil, animate, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            if !wantsLayer { wantsLayer = true }
+            let fade = CATransition()
+            fade.type = .fade
+            fade.duration = 0.13
+            fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            layer?.add(fade, forKey: "strip-icon")
+        } else {
+            layer?.removeAnimation(forKey: "strip-icon")
+        }
+
+        image = action.icon(size: size, weight: .medium)
+        title = image == nil ? String(action.title.prefix(2)) : ""
     }
 }
