@@ -29,6 +29,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     private var trackpadStatus = ""
     private var trackpadProbe: DispatchWorkItem?
     private var settingsHint = ""
+    private var updatePermissionReview: AppUpdates.PermissionMigration?
     private var lastActionStatus = ""
     private var lastPermissionCheck: Date?
     private var lastSettingsLaunch: (PrivacySettings, TimeInterval)?
@@ -125,6 +126,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         }
 
         let installerError = AppUpdates.takeInstallerError()
+        updatePermissionReview = AppUpdates.takePermissionMigration()
         if let installerError { updateStatus = installerError }
         if installerError == nil, AppUpdates.automatic, AppUpdates.pending() != nil,
            !CommandLine.arguments.contains("--show-status"), startUpdateInstaller(relaunch: true) {
@@ -133,7 +135,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         }
         scheduleAutomaticCheck(minimumDelay: 8)
 
-        if CommandLine.arguments.contains("--show-status")
+        if updatePermissionReview?.needsReview == true || CommandLine.arguments.contains("--show-status")
             || (!UserDefaults.standard.bool(forKey: firstLaunchKey) && !AXIsProcessTrusted()) {
             UserDefaults.standard.set(true, forKey: firstLaunchKey)
             showStartupPanel()
@@ -281,6 +283,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         var lines = [modifierMonitor.statusMessage, message]
         if !trackpadStatus.isEmpty {
             lines.append(trackpadStatus)
+        }
+        if updatePermissionReview?.needsReview == true {
+            lines.append("The update changed ContextBar’s signing identity. Use the permission buttons below to authorize this copy.")
         }
         if !settingsHint.isEmpty {
             lines.append(settingsHint)
@@ -894,13 +899,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     }
 }
 
-if CommandLine.arguments.count == 5, CommandLine.arguments[1] == "--install-contextbar-update",
+if CommandLine.arguments.count == 7, CommandLine.arguments[1] == "--install-contextbar-update",
    let pid = Int32(CommandLine.arguments[3]) {
     let destination = URL(fileURLWithPath: CommandLine.arguments[2], isDirectory: true)
     let relaunch = CommandLine.arguments[4] == "relaunch"
+    let previousGrants = AppUpdates.PermissionMigration(accessibility: CommandLine.arguments[5] == "1",
+                                                        inputMonitoring: CommandLine.arguments[6] == "1")
     let exitCode: Int32
     do {
-        try AppUpdates.runInstaller(for: destination, waitingFor: pid, relaunch: relaunch)
+        try AppUpdates.runInstaller(for: destination, waitingFor: pid, relaunch: relaunch, previousGrants: previousGrants)
         exitCode = EXIT_SUCCESS
     } catch {
         AppUpdates.recordInstallerError(error)

@@ -15,7 +15,8 @@ version = f"98.0.{uuid.uuid4().int % 1000000}"
 pending = cache / "pending.json"
 archive = cache / f"ContextBar-{version}.zip"
 receipt = cache / "failure.txt"
-paths = (pending, archive, receipt)
+permission_review = cache / "permission-review.json"
+paths = (pending, archive, receipt, permission_review)
 previous = {path: path.read_bytes() for path in paths if path.exists()}
 
 
@@ -32,6 +33,8 @@ try:
         shutil.copytree(source, installed, symlinks=True)
         shutil.copytree(source, incoming, symlinks=True)
         original_version = bundle_version(installed)
+        subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", installed], check=True)
+        permission_review.unlink(missing_ok=True)
         info = incoming / "Contents/Info.plist"
         fields = plistlib.loads(info.read_bytes())
         fields["CFBundleShortVersionString"] = version
@@ -44,21 +47,23 @@ try:
         pending.write_text(json.dumps(selection))
 
         def run_installer():
-            helper = cache / ("installer-" + str(uuid.uuid4()))
-            shutil.copy2(source / "Contents/MacOS/ContextBar", helper)
+            helper = cache / ("installer-" + str(uuid.uuid4())) / "ContextBar.app"
+            shutil.copytree(source, helper, symlinks=True)
             with subprocess.Popen(["/bin/sleep", "0.1"]) as old_process:
                 old_process.wait()
-                return subprocess.run([helper, "--install-contextbar-update", installed,
-                                       str(old_process.pid), "quit"], timeout=20)
+                return subprocess.run([helper / "Contents/MacOS/ContextBar", "--install-contextbar-update",
+                                       installed, str(old_process.pid), "quit", "1", "0"], timeout=20)
 
         archive.write_bytes(package[:-1] + bytes([package[-1] ^ 1]))
         assert run_installer().returncode != 0
         assert bundle_version(installed) == original_version
+        assert not permission_review.exists()
 
         archive.write_bytes(package)
         assert run_installer().returncode == 0
         assert bundle_version(installed) == version
         assert not pending.exists()
+        assert json.loads(permission_review.read_text()) == {"accessibility": True, "inputMonitoring": False}
         subprocess.run(["/usr/bin/codesign", "--verify", "--deep", "--strict", installed], check=True)
         print("Updater rejected a corrupt archive and atomically installed the signed update.")
 finally:

@@ -22,3 +22,10 @@ P0 采用 Swift Package Manager 管理一个 AppKit 可执行文件。应用包�
 - [Hammerspoon](https://github.com/Hammerspoon/hammerspoon/blob/master/extensions/eventtap/libeventtap.m)（MIT）的事件 tap 实现供研究回调、禁用与重新启用的行为。
 - [Pock](https://github.com/pock/pock)（MIT）提供实体 Touch Bar 的控件组织参考。ContextBar 的显示后端使用 AppKit。
 - [GitHub-hosted runner 列表](https://docs.github.com/en/actions/how-tos/write-workflows/choose-where-workflows-run/choose-the-runner-for-a-job)列出 `xcode-27` 为 Apple Silicon runner，工作流检查实际系统版本与 SDK。
+
+
+## Release signing
+
+Release tags can use a Developer ID Application identity without exposing it to pull-request builds. Set the repository Actions secrets `APPLE_DEVELOPER_ID_P12_BASE64` (the exported PKCS#12 certificate and private key, base64-encoded) and `APPLE_DEVELOPER_ID_P12_PASSWORD` (its export password). Teammates can also select an installed Developer ID identity for a local package with `CONTEXTBAR_SIGN_IDENTITY`.
+
+Keep the Apple developer team and bundle identifier the same for subsequent releases. The first switch from an ad-hoc build to a Developer ID build has a new signing identity and may require one new grant. An already Apple-signed installation refuses updates that do not satisfy its installed designated requirement.

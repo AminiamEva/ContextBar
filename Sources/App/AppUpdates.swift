@@ -2,6 +2,9 @@ import AppKit
 import CryptoKit
 import Darwin
 import Foundation
+import ApplicationServices
+import CoreGraphics
+import Security
 
 enum AppUpdates {
     private static let identifier = "io.github.aminiameva.contextbar"
@@ -62,14 +65,30 @@ enum AppUpdates {
         }
     }
 
+    struct PermissionMigration: Codable {
+        let accessibility: Bool
+        let inputMonitoring: Bool
+
+        var hasPreviousGrants: Bool { accessibility || inputMonitoring }
+
+        static var current: Self {
+            Self(accessibility: AXIsProcessTrusted(), inputMonitoring: CGPreflightListenEventAccess())
+        }
+
+        var needsReview: Bool {
+            (accessibility && !AXIsProcessTrusted()) || (inputMonitoring && !CGPreflightListenEventAccess())
+        }
+    }
+
     enum UpdateError: LocalizedError {
-        case invalidResponse, invalidArchive, invalidBundle, installLocation, couldNotInstall
+        case invalidResponse, invalidArchive, invalidBundle, signingIdentityChanged, installLocation, couldNotInstall
 
         var errorDescription: String? {
             switch self {
             case .invalidResponse: return "The GitHub release could not be read."
             case .invalidArchive: return "The download did not match the GitHub release checksum."
             case .invalidBundle: return "The downloaded ContextBar app did not pass signature or version checks."
+            case .signingIdentityChanged: return "The update does not match ContextBar’s existing Apple signing identity. The current copy is still installed."
             case .installLocation: return "Move ContextBar to a writable Applications folder before updating."
             case .couldNotInstall: return "ContextBar could not replace the existing app. The current copy is still installed."
             }
@@ -210,28 +229,35 @@ enum AppUpdates {
     }
 
     static func launchInstaller(relaunch: Bool) throws {
-        guard pending() != nil, let executable = Bundle.main.executableURL else { throw UpdateError.invalidBundle }
+        guard pending() != nil else { throw UpdateError.invalidBundle }
         let app = Bundle.main.bundleURL.resolvingSymlinksInPath()
         let parent = app.deletingLastPathComponent()
+        let fm = FileManager.default
         guard app.pathExtension == "app", !app.path.contains("/AppTranslocation/"),
-              FileManager.default.isWritableFile(atPath: parent.path) else { throw UpdateError.installLocation }
+              fm.isWritableFile(atPath: parent.path) else { throw UpdateError.installLocation }
 
-        let helper = storage.appendingPathComponent("installer-\(UUID().uuidString)")
-        try FileManager.default.copyItem(at: executable, to: helper)
-        let process = Process()
-        process.executableURL = helper
-        process.arguments = ["--install-contextbar-update", app.path, String(getpid()), relaunch ? "relaunch" : "quit"]
-        process.standardOutput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
+        let helperDirectory = storage.appendingPathComponent("installer-\(UUID().uuidString)", isDirectory: true)
+        let helperApp = helperDirectory.appendingPathComponent("ContextBar.app", isDirectory: true)
+        try fm.createDirectory(at: helperDirectory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         do {
+            try fm.copyItem(at: app, to: helperApp)
+            guard let executable = Bundle(url: helperApp)?.executableURL else { throw UpdateError.invalidBundle }
+            let grants = PermissionMigration.current
+            let process = Process()
+            process.executableURL = executable
+            process.arguments = ["--install-contextbar-update", app.path, String(getpid()), relaunch ? "relaunch" : "quit",
+                                 grants.accessibility ? "1" : "0", grants.inputMonitoring ? "1" : "0"]
+            process.standardOutput = FileHandle.nullDevice
+            process.standardError = FileHandle.nullDevice
             try process.run()
         } catch {
-            try? FileManager.default.removeItem(at: helper)
+            try? fm.removeItem(at: helperDirectory)
             throw error
         }
     }
 
-    static func runInstaller(for destination: URL, waitingFor pid: pid_t, relaunch: Bool) throws {
+    static func runInstaller(for destination: URL, waitingFor pid: pid_t, relaunch: Bool,
+                             previousGrants: PermissionMigration) throws {
         guard pid > 1, destination.pathExtension == "app",
               let bundle = Bundle(url: destination), bundle.bundleIdentifier == identifier,
               let version = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
@@ -259,11 +285,15 @@ enum AppUpdates {
               replacement.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String == update.version
         else { throw UpdateError.invalidBundle }
         try run("/usr/bin/codesign", ["--verify", "--deep", "--strict", incoming.path])
+        let preservesIdentity = try verifyUpdateIdentity(current: destination, incoming: incoming)
         guard renameatx_np(AT_FDCWD, destination.path, AT_FDCWD, incoming.path, UInt32(RENAME_SWAP)) == 0
         else { throw UpdateError.couldNotInstall }
 
         try? fm.removeItem(at: manifest)
         try? fm.removeItem(at: archive(for: update))
+        if !preservesIdentity && previousGrants.hasPreviousGrants {
+            try? JSONEncoder().encode(previousGrants).write(to: permissionReceipt, options: .atomic)
+        }
         if relaunch {
             _ = NSWorkspace.shared.open(destination)
         }
@@ -280,10 +310,42 @@ enum AppUpdates {
         guard process.terminationStatus == 0 else { throw UpdateError.invalidBundle }
     }
 
+    private static func verifyUpdateIdentity(current: URL, incoming: URL) throws -> Bool {
+        let flags = SecCSFlags()
+        var existingCode: SecStaticCode?
+        var newCode: SecStaticCode?
+        var designated: SecRequirement?
+        var appleAnchor: SecRequirement?
+        guard SecStaticCodeCreateWithPath(current as CFURL, flags, &existingCode) == errSecSuccess,
+              SecStaticCodeCreateWithPath(incoming as CFURL, flags, &newCode) == errSecSuccess,
+              let existingCode, let newCode,
+              SecCodeCopyDesignatedRequirement(existingCode, flags, &designated) == errSecSuccess,
+              let designated,
+              SecRequirementCreateWithString("anchor apple generic" as CFString, flags, &appleAnchor) == errSecSuccess,
+              let appleAnchor else { throw UpdateError.invalidBundle }
+
+        let sameIdentity = SecStaticCodeCheckValidity(newCode, flags, designated) == errSecSuccess
+        let appleSigned = SecStaticCodeCheckValidity(existingCode, flags, appleAnchor) == errSecSuccess
+        if appleSigned && !sameIdentity { throw UpdateError.signingIdentityChanged }
+        return sameIdentity
+    }
+
     static func cleanInstaller(_ executable: URL) {
-        guard executable.deletingLastPathComponent().standardizedFileURL == storage.standardizedFileURL,
-              executable.lastPathComponent.hasPrefix("installer-") else { return }
-        try? FileManager.default.removeItem(at: executable)
+        let contents = executable.deletingLastPathComponent().deletingLastPathComponent()
+        let app = contents.deletingLastPathComponent()
+        let helperDirectory = app.deletingLastPathComponent()
+        guard app.lastPathComponent == "ContextBar.app",
+              helperDirectory.deletingLastPathComponent().standardizedFileURL == storage.standardizedFileURL,
+              helperDirectory.lastPathComponent.hasPrefix("installer-") else { return }
+        try? FileManager.default.removeItem(at: helperDirectory)
+    }
+
+    private static var permissionReceipt: URL { storage.appendingPathComponent("permission-review.json") }
+
+    static func takePermissionMigration() -> PermissionMigration? {
+        guard let data = try? Data(contentsOf: permissionReceipt) else { return nil }
+        try? FileManager.default.removeItem(at: permissionReceipt)
+        return try? JSONDecoder().decode(PermissionMigration.self, from: data)
     }
 
     static func recordInstallerError(_ error: Error) {
