@@ -220,11 +220,11 @@ final class MenuBarOverlay: NSObject {
     }
 
     func selectedAction() -> (() -> Void)? {
-        guard optionDown else { return nil }
+        guard optionDown, retainBoundsUntil == nil else { return nil }
         let version = layoutVersion
         if timelineEnabled, let fraction = touchProgress {
             return { [weak self] in
-                guard let self, self.layoutVersion == version else { return }
+                guard let self, self.layoutVersion == version, self.retainBoundsUntil == nil else { return }
                 let accepted = self.commitProgress(fraction, report: true)
                 if accepted, self.systemSlider != nil {
                     self.draggingSystemSlider = true
@@ -237,7 +237,7 @@ final class MenuBarOverlay: NSObject {
         guard let selection, displayedActions.indices.contains(selection) else { return nil }
         let action = displayedActions[selection]
         return { [weak self] in
-            guard let self, self.layoutVersion == version else { return }
+            guard let self, self.layoutVersion == version, self.retainBoundsUntil == nil else { return }
             self.actionInvoked?(action)
         }
     }
@@ -271,7 +271,6 @@ final class MenuBarOverlay: NSObject {
     }
 
     private func hideStrip(keepingPanels: Bool = false) {
-        layoutDidInvalidate?()
         if !keepingPanels {
             panels.forEach { $0.orderOut(nil) }
             occupancyTimer?.invalidate()
@@ -284,6 +283,7 @@ final class MenuBarOverlay: NSObject {
     }
 
     private func clearInteraction() {
+        layoutDidInvalidate?()
         draggingSystemSlider = false
         pendingSystemAdjustment = nil
         selection = nil
@@ -627,6 +627,7 @@ final class MenuBarOverlay: NSObject {
                 continue
             }
             let wasVisible = item.isVisible
+            if !wasVisible { item.isVisible = true }
             guard let button = item.button else { continue }
             let index = actions.count - 1 - slot
             let previousAction = slot < previous.count ? previous[previous.count - 1 - slot] : nil
@@ -635,7 +636,6 @@ final class MenuBarOverlay: NSObject {
             button.presentStripAction(actions[index], replacing: previousAction, size: 16, animate: wasVisible)
             button.target = self
             button.action = #selector(performCompactAction(_:))
-            if !wasVisible { item.isVisible = true }
         }
         refreshSelection()
     }
