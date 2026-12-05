@@ -626,6 +626,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         }
     }
 
+    private func verifyExperimentalPreference() -> Bool {
+        let original = UserDefaults.standard.object(forKey: experimentalProgressKey)
+        guard !experimentalProgressEnabled, let menu = statusItem.menu,
+              let preview = menu.items.first(where: { $0.action == #selector(toggleTimelinePreview(_:)) })
+        else { return false }
+        showSettings()
+        guard let settingsWindow,
+              let stack = settingsWindow.contentView?.subviews.first as? NSStackView,
+              let checkbox = stack.arrangedSubviews.compactMap({ $0 as? NSButton }).first,
+              checkbox.state == .off else { return false }
+        defer {
+            checkbox.state = .off
+            toggleExperimentalProgress(checkbox)
+            UserDefaults.standard.set(original, forKey: experimentalProgressKey)
+            settingsWindow.close()
+        }
+        checkbox.performClick(nil)
+        return experimentalProgressEnabled && overlay?.experimentalProgressEnabled == true && !preview.isHidden
+    }
+
     private func runSmokeTest(markerPath: String) {
         showStartupPanel()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
@@ -673,10 +693,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             let stableSplitPassed = self.overlay?.verifyUnchangedSplitReusesButtons() == true
             let chromiumPassed = BarActions.verifyChromiumCommandMatching()
             let priorityPassed = BarActions.verifyStripOrdering()
+            let settingsPassed = self.verifyExperimentalPreference()
             let pressPassed = TrackpadPressMonitor.verifyPressDispatch()
             let videoPassed = self.overlay?.verifyVideoTimelineContinuity() == true
-            guard compactPassed, inlinePassed, stableSplitPassed, chromiumPassed, priorityPassed, pressPassed, videoPassed else {
-                let reason = "Control actions: compact and selected trackpad=\(compactPassed), inline=\(inlinePassed), stable split=\(stableSplitPassed), Chromium commands=\(chromiumPassed), control priority=\(priorityPassed), press compatibility=\(pressPassed), video timeline=\(videoPassed)."
+            guard compactPassed, inlinePassed, stableSplitPassed, chromiumPassed, priorityPassed, settingsPassed, pressPassed, videoPassed else {
+                let reason = "Control actions: compact and selected trackpad=\(compactPassed), inline=\(inlinePassed), stable split=\(stableSplitPassed), Chromium commands=\(chromiumPassed), control priority=\(priorityPassed), experimental settings=\(settingsPassed), press compatibility=\(pressPassed), video timeline=\(videoPassed)."
                 try? Data(reason.utf8).write(to: URL(fileURLWithPath: markerPath + ".error"))
                 exit(EXIT_FAILURE)
             }
