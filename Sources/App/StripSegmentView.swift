@@ -7,11 +7,9 @@ final class StripSegmentView: NSView {
     private let logicalWidth: CGFloat
     private let firstControl: Int
     private let buttons: [NSButton]
-    private let actions: [BarAction]
+    private var actions: [BarAction]
     private var currentProgress: CGFloat?
     private var activeControl: Int?
-    private var feedback: (index: Int, accepted: Bool)?
-    private var feedbackReset: DispatchWorkItem?
     private var pointerTracking = false
     var actionInvoked: ((BarAction) -> Void)?
     var isDecorative = false
@@ -60,17 +58,8 @@ final class StripSegmentView: NSView {
         }
     }
 
-    func flash(actionID: String, accepted: Bool) {
-        guard let index = actions.firstIndex(where: { $0.id == actionID }) else { return }
-        feedbackReset?.cancel()
-        feedback = (index, accepted)
-        needsDisplay = true
-        let reset = DispatchWorkItem { [weak self] in
-            self?.feedback = nil
-            self?.needsDisplay = true
-        }
-        feedbackReset = reset
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: reset)
+    func updateActions(from allActions: [BarAction]) {
+        actions = Array(allActions[firstControl..<(firstControl + actions.count)])
     }
 
     func setProgress(_ progress: CGFloat) {
@@ -95,13 +84,8 @@ final class StripSegmentView: NSView {
         } else {
             let width = bounds.width / CGFloat(max(1, buttons.count))
             for index in buttons.indices {
-                let tint: NSColor
-                if let feedback, feedback.index == index {
-                    tint = (feedback.accepted ? NSColor.controlAccentColor : .systemOrange).withAlphaComponent(0.38)
-                } else {
-                    tint = activeControl == index ? NSColor.controlAccentColor.withAlphaComponent(0.22)
-                        : NSColor.labelColor.withAlphaComponent(0.085)
-                }
+                let tint = activeControl == index ? NSColor.controlAccentColor.withAlphaComponent(0.22)
+                    : NSColor.labelColor.withAlphaComponent(0.085)
                 tint.setFill()
                 let cell = CGRect(x: CGFloat(index) * width, y: 0, width: width, height: bounds.height)
                 NSBezierPath(roundedRect: cell.insetBy(dx: 2, dy: 2), xRadius: 6, yRadius: 6).fill()

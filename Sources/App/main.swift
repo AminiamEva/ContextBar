@@ -315,7 +315,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     private func perform(_ action: BarAction) {
         let accepted = action.perform()
         actionFinished(action.title, accepted: accepted)
-        overlay?.showActionFeedback(for: action.id, accepted: accepted)
     }
 
     private func actionFinished(_ title: String, accepted: Bool) {

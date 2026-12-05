@@ -70,6 +70,7 @@ final class MenuBarOverlay: NSObject {
     }
 
     private var displayedActions: [BarAction] = []
+    private var displayedInlineLayout: StripLayout?
 
     var trackpadControlCount: Int {
         if compactItem?.isVisible == true,
@@ -220,10 +221,6 @@ final class MenuBarOverlay: NSObject {
         refreshProgress()
     }
 
-    func showActionFeedback(for id: String, accepted: Bool) {
-        segments.forEach { $0.flash(actionID: id, accepted: accepted) }
-    }
-
     var selectedTitle: String? {
         if timelineEnabled, touchProgress != nil { return systemSlider?.title ?? "Playback Position" }
         guard let selection, displayedActions.indices.contains(selection) else { return nil }
@@ -254,6 +251,7 @@ final class MenuBarOverlay: NSObject {
         selection = nil
         timeline = nil
         displayedActions.removeAll(keepingCapacity: true)
+        displayedInlineLayout = nil
         timelineEnabled = false
         touchProgress = nil
         pointerProgress = nil
@@ -604,7 +602,18 @@ final class MenuBarOverlay: NSObject {
     }
 
     private func show(_ layout: StripLayout, progress: CGFloat?, actions: [BarAction] = []) {
+        if progress == nil, !timelineEnabled, displayedInlineLayout == layout,
+           actions.count == displayedActions.count,
+           zip(actions, displayedActions).allSatisfy({ current, shown in
+               current.id == shown.id && current.symbol == shown.symbol && current.title == shown.title
+           }) {
+            displayedActions = actions
+            segments.forEach { $0.updateActions(from: actions) }
+            return
+        }
+
         hideStrip(keepingPanels: true)
+        displayedInlineLayout = layout
         displayedActions = actions
         panels.dropFirst(layout.slices.count).forEach { $0.orderOut(nil) }
         timelineEnabled = progress != nil
