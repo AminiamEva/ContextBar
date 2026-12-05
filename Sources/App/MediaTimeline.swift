@@ -31,7 +31,7 @@ final class MediaTimeline {
         var inspected = 0
         let skippedRoles: Set<String> = [
             kAXToolbarRole, kAXMenuBarRole, kAXMenuRole, kAXMenuItemRole, kAXScrollBarRole,
-            kAXButtonRole, kAXStaticTextRole, kAXTextFieldRole, kAXLinkRole, kAXImageRole
+            kAXButtonRole, kAXStaticTextRole, kAXTextFieldRole, "AXLink", kAXImageRole
         ]
         while inspected < 120, ProcessInfo.processInfo.systemUptime < deadline,
               !pageQueue.isEmpty || !queue.isEmpty {
