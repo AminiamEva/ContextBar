@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 128 128">
+  <title>ContextBar</title>
+  <rect x="10" y="10" width="108" height="108" rx="23" fill="#D7DBCD"/>
+  <g fill="none" stroke="#292D25" stroke-linecap="round" stroke-width="4.25">
+    <path d="M37 48h54M37 64h54M37 80h54"/>
+    <g fill="#D7DBCD">
+      <circle cx="72" cy="48" r="5.5"/>
+      <circle cx="54" cy="64" r="5.5"/>
+      <circle cx="72" cy="80" r="5.5"/>
+    </g>
+  </g>
+</svg>
