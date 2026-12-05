@@ -176,7 +176,7 @@ final class StripSegmentView: NSView {
 
 enum StripPalette {
     static let ink = NSColor(srgbRed: 0.09, green: 0.10, blue: 0.11, alpha: 1)
-    static let surface = NSColor.labelColor.withAlphaComponent(0.085)
+    static let surface = ink.withAlphaComponent(0.12)
     static let hover = NSColor.labelColor.withAlphaComponent(0.12)
     static let selected = NSColor.controlAccentColor.withAlphaComponent(0.22)
     static let pressed = NSColor.controlAccentColor.withAlphaComponent(0.31)

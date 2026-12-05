@@ -783,7 +783,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         segment.actionInvoked = { [weak self] in self?.perform($0) }
         let buttons = segment.subviews.compactMap { $0 as? NSButton }
         segment.layoutSubtreeIfNeeded()
-        guard StripPalette.surface.alphaComponent < 0.1,
+        guard (0.1..<0.15).contains(StripPalette.surface.alphaComponent),
               StripPalette.hover.alphaComponent < 1,
               StripPalette.selected.alphaComponent < 1,
               StripPalette.pressed.alphaComponent < 1,
