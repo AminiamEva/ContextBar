@@ -135,7 +135,6 @@ final class MenuBarOverlay: NSObject {
     func refreshNow() {
         refreshTimer?.invalidate()
         refreshTimer = nil
-        hideStrip()
         updateLayout()
     }
 
@@ -245,9 +244,9 @@ final class MenuBarOverlay: NSObject {
         segments.forEach { $0.setProgress(value) }
     }
 
-    private func hideStrip() {
+    private func hideStrip(keepingPanels: Bool = false) {
         layoutDidInvalidate?()
-        panels.forEach { $0.orderOut(nil) }
+        if !keepingPanels { panels.forEach { $0.orderOut(nil) } }
         compactItem?.isVisible = false
         compactButtons.forEach { $0.isVisible = false }
         draggingSystemSlider = false
@@ -295,7 +294,6 @@ final class MenuBarOverlay: NSObject {
 
     @objc private func update(_ timer: Timer) {
         refreshTimer = nil
-        hideStrip()
         updateLayout()
     }
 
@@ -322,7 +320,10 @@ final class MenuBarOverlay: NSObject {
         statusMessage = "Accessibility is required to locate the app menus."
         var usingInline = false
         defer {
-            if !usingInline, !requireSplit { showCompact(for: frontmost) }
+            if !usingInline {
+                hideStrip()
+                if !requireSplit { showCompact(for: frontmost) }
+            }
         }
         guard AXIsProcessTrusted() else {
             focusObserver = nil
@@ -402,8 +403,8 @@ final class MenuBarOverlay: NSObject {
                 return
             }
             if systemSlider == nil, !showsSystemControls, let player = MediaTimeline.find(in: frontmost), let progress = player.progress {
-                observeTimeline(player)
                 show(layout, progress: progress)
+                observeTimeline(player)
                 usingInline = true
                 statusMessage = "Playback timeline. Drag it to seek."
                 return
@@ -422,8 +423,7 @@ final class MenuBarOverlay: NSObject {
         let minimumControls = requireSplit ? 2 : 1
         for count in stride(from: min(7, available.count), through: minimumControls, by: -1) {
             if let layout = MenuBarGeometry.buttons(in: spans, count: count, requireSplit: requireSplit) {
-                displayedActions = Array(available.prefix(count))
-                show(layout, progress: nil)
+                show(layout, progress: nil, actions: Array(available.prefix(count)))
                 usingInline = true
                 if let systemSlider {
                     statusMessage = "\(systemSlider.title) is unavailable in the current layout or device."
@@ -603,7 +603,10 @@ final class MenuBarOverlay: NSObject {
         return panel
     }
 
-    private func show(_ layout: StripLayout, progress: CGFloat?) {
+    private func show(_ layout: StripLayout, progress: CGFloat?, actions: [BarAction] = []) {
+        hideStrip(keepingPanels: true)
+        displayedActions = actions
+        panels.dropFirst(layout.slices.count).forEach { $0.orderOut(nil) }
         timelineEnabled = progress != nil
         if let progress { committedProgress = progress }
         let version = layoutVersion
@@ -635,9 +638,9 @@ final class MenuBarOverlay: NSObject {
             segments.append(view)
             let panel = panels[index]
             panel.ignoresMouseEvents = false
-            panel.setFrame(slice.frame, display: false)
+            if panel.frame != slice.frame { panel.setFrame(slice.frame, display: false) }
             panel.contentView = view
-            panel.orderFrontRegardless()
+            if !panel.isVisible { panel.orderFrontRegardless() }
         }
         refreshSelection()
     }
