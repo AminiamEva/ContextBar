@@ -74,7 +74,7 @@ final class StripSegmentView: NSView {
         guard !buttons.isEmpty else { return }
         let width = bounds.width / CGFloat(buttons.count)
         for (index, icon) in buttons.enumerated() {
-            icon.frame = CGRect(x: CGFloat(index) * width, y: 0, width: width, height: max(0, bounds.height - 2))
+            icon.frame = CGRect(x: CGFloat(index) * width, y: bounds.minY, width: width, height: bounds.height)
         }
     }
 

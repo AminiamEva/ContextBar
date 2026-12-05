@@ -560,6 +560,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         segment.layoutSubtreeIfNeeded()
         guard buttons.count == 2, buttons.allSatisfy({ button in
             (button.image != nil || !button.title.isEmpty) &&
+            button.frame.midY == segment.bounds.midY &&
             segment.hitTest(NSPoint(x: button.frame.midX, y: button.frame.midY)) === button
         }) else { return false }
         buttons[0].performClick(nil)
