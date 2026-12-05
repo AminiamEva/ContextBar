@@ -41,6 +41,8 @@ final class MenuBarOverlay: NSObject {
     private var focusObserver: FocusObserver?
     private var timelineEnabled = false
     private var previewTimeline = false
+    private(set) var experimentalProgressEnabled = false
+    private var mediaControlsActive = false
     private(set) var systemSlider: SystemSlider?
     private(set) var showsSystemControls = false
     private var previewProgress: CGFloat = 0.42
@@ -142,7 +144,18 @@ final class MenuBarOverlay: NSObject {
         updateLayout()
     }
 
+    func setExperimentalProgress(_ enabled: Bool) {
+        guard experimentalProgressEnabled != enabled else { return }
+        experimentalProgressEnabled = enabled
+        if !enabled {
+            previewTimeline = false
+            systemSlider = nil
+        }
+        refreshNow()
+    }
+
     func setPreviewTimeline(_ enabled: Bool) {
+        guard !enabled || experimentalProgressEnabled else { return }
         previewTimeline = enabled
         if enabled {
             previewProgress = 0.42
@@ -153,7 +166,7 @@ final class MenuBarOverlay: NSObject {
     }
 
     func setSystemSlider(_ slider: SystemSlider?, showSystemControls: Bool) {
-        systemSlider = slider
+        systemSlider = experimentalProgressEnabled ? slider : nil
         showsSystemControls = showSystemControls
         previewTimeline = false
         refreshNow()
@@ -326,6 +339,7 @@ final class MenuBarOverlay: NSObject {
                 || (screen.auxiliaryTopLeftArea != nil && screen.auxiliaryTopRightArea != nil)
         }
         let requireSplit = lastDisplayRequiredSplit
+        mediaControlsActive = !showsSystemControls && MediaTimeline.isMediaContext(for: frontmost)
         statusMessage = "Accessibility is required to locate the app menus."
         var usingInline = false
         defer {
@@ -413,7 +427,11 @@ final class MenuBarOverlay: NSObject {
                !self.showsSystemControls, !self.optionDown, now - self.lastMediaProbe >= 3,
                let app = self.actionApplication, !app.isTerminated {
                 self.lastMediaProbe = now
-                if MediaTimeline.findAvailable(for: app) != nil { self.refreshNow() }
+                let media = MediaTimeline.isMediaContext(for: app)
+                if media != self.mediaControlsActive
+                    || (self.experimentalProgressEnabled && MediaTimeline.findAvailable(for: app) != nil) {
+                    self.refreshNow()
+                }
             }
         }
         if occupancyTimer == nil {
@@ -426,7 +444,7 @@ final class MenuBarOverlay: NSObject {
         let spans = MenuBarGeometry.availableSpans(in: bar, after: menus, before: items, excluding: cutout, cutoutPadding: 2, statusPadding: 44)
             .map { CGRect(x: $0.minX, y: anchorFrame.midY - anchorFrame.height / 2,
                           width: $0.width, height: anchorFrame.height) }
-        if let layout = MenuBarGeometry.timeline(in: spans, requireSplit: requireSplit) {
+        if experimentalProgressEnabled, let layout = MenuBarGeometry.timeline(in: spans, requireSplit: requireSplit) {
             if let systemSlider, let value = systemSlider.value {
                 show(layout, progress: value)
                 usingInline = true
@@ -453,15 +471,7 @@ final class MenuBarOverlay: NSObject {
             }
         }
 
-        let context = showsSystemControls ? [] : BarActions.context(for: frontmost)
-        let pinned: [BarAction] = showsSystemControls ? [] : Array((pinnedActions?() ?? []).prefix(2))
-        let system = BarActions.system()
-        var available = Array(context.prefix(3))
-        available.append(contentsOf: pinned.prefix(1))
-        available.append(contentsOf: system.prefix(2))
-        available.append(contentsOf: context.dropFirst(3))
-        available.append(contentsOf: pinned.dropFirst())
-        available.append(contentsOf: system.dropFirst(2))
+        let available = orderedActions(for: frontmost)
         let minimumControls = requireSplit ? 2 : 1
         for count in stride(from: min(requireSplit ? 8 : 9, available.count), through: minimumControls, by: -1) {
             if let layout = MenuBarGeometry.buttons(in: spans, count: count, requireSplit: requireSplit,
@@ -500,7 +510,7 @@ final class MenuBarOverlay: NSObject {
     private func showCompact(for app: NSRunningApplication?) {
         let height = NSStatusBar.system.thickness
         let rect = CGRect(x: 0, y: 0, width: 146, height: height)
-        if let layout = MenuBarGeometry.timeline(in: [rect]) {
+        if experimentalProgressEnabled, let layout = MenuBarGeometry.timeline(in: [rect]) {
             if let systemSlider, let value = systemSlider.value {
                 showCompact(layout, progress: value)
                 statusMessage = "\(systemSlider.title) is in the compact menu bar strip."
@@ -520,12 +530,8 @@ final class MenuBarOverlay: NSObject {
             }
         }
 
-        let context = showsSystemControls ? [] : BarActions.context(for: app)
-        let pinned: [BarAction] = showsSystemControls ? [] : (pinnedActions?() ?? [])
-        let system = BarActions.system()
-        let available = Array(context.prefix(2)) + Array(system.prefix(1)) + Array(context.dropFirst(2)) + pinned
-            + Array(system.dropFirst(1))
-        let actions = Array(available.prefix(3))
+        let available = orderedActions(for: app)
+        let actions = Array(available.prefix(mediaControlsActive ? 4 : 3))
         let reason = statusMessage
         showCompactButtons(actions)
         if let systemSlider {
@@ -533,6 +539,13 @@ final class MenuBarOverlay: NSObject {
         } else {
             statusMessage = "Compact controls. Split layout: " + reason
         }
+    }
+
+    private func orderedActions(for application: NSRunningApplication?) -> [BarAction] {
+        let context = showsSystemControls ? [] : BarActions.context(for: application)
+        let pinned = showsSystemControls ? [] : Array((pinnedActions?() ?? []).prefix(2))
+        return BarActions.stripOrder(context: context, pinned: pinned, system: BarActions.system(),
+                                     media: mediaControlsActive, systemOnly: showsSystemControls)
     }
 
     private func showCompactButtons(_ actions: [BarAction]) {

@@ -13,6 +13,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     private let pressMonitor = TrackpadPressMonitor()
     private var touchConfirmation = TouchConfirmation()
     private var touchTimeout: Timer?
+    private var settingsWindow: NSWindow?
+    private let experimentalProgressKey = "experimentalProgressControls"
+    private var experimentalProgressEnabled: Bool { UserDefaults.standard.bool(forKey: experimentalProgressKey) }
     private var startupPanel: StartupPanel?
     private var dynamicMenuItems: [NSMenuItem] = []
     private var menuActions: [BarAction] = []
@@ -45,6 +48,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             menu.delegate = self
             let status = menu.addItem(withTitle: "Status…", action: #selector(showStartupPanel), keyEquivalent: "")
             status.target = self
+            let settings = menu.addItem(withTitle: "Settings…", action: #selector(showSettings), keyEquivalent: ",")
+            settings.target = self
             let range = menu.addItem(withTitle: "Trackpad Top Edge", action: nil, keyEquivalent: "")
             let percentages = NSMenu()
             for percentage in [10, 11, 12, 15, 20] {
@@ -64,6 +69,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             inline.state = UserDefaults.standard.bool(forKey: hideInlineKey) ? .off : .on
             let preview = menu.addItem(withTitle: "Preview Timeline", action: #selector(toggleTimelinePreview(_:)), keyEquivalent: "")
             preview.target = self
+            preview.isHidden = !experimentalProgressEnabled
             let edge = menu.addItem(withTitle: "Set Up Edge Media…", action: #selector(setUpEdgeMedia), keyEquivalent: "")
             edge.target = self
             let reveal = menu.addItem(withTitle: "Show ContextBar in Finder", action: #selector(revealApplication), keyEquivalent: "")
@@ -92,6 +98,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             pressMonitor.pressEnded = { [weak self] in self?.overlay?.finishTrackpadDrag() }
             overlay?.pinnedActions = { [weak self] in self?.pinned.actions() ?? [] }
             overlay?.enabled = !UserDefaults.standard.bool(forKey: hideInlineKey)
+            overlay?.setExperimentalProgress(experimentalProgressEnabled)
             pinned.didChange = { [weak self] in self?.overlay?.invalidate() }
             modifierMonitor.optionDidChange = { [weak self] down in
                 self?.optionChanged(down)
@@ -170,6 +177,54 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
                                 appURL: Bundle.main.bundleURL)
     }
 
+    @objc private func showSettings() {
+        if let settingsWindow {
+            NSApp.activate()
+            settingsWindow.makeKeyAndOrderFront(nil)
+            return
+        }
+
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 430, height: 139),
+                              styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        window.title = "ContextBar Settings"
+        window.isReleasedWhenClosed = false
+
+        let heading = NSTextField(labelWithString: "Experimental")
+        heading.font = .systemFont(ofSize: 15, weight: .semibold)
+        let checkbox = NSButton(checkboxWithTitle: "Enable progress bars and sliders", target: self,
+                                action: #selector(toggleExperimentalProgress(_:)))
+        checkbox.state = experimentalProgressEnabled ? .on : .off
+        let detail = NSTextField(wrappingLabelWithString: "Show playback progress for supported media and enable volume and brightness sliders.")
+        detail.textColor = .secondaryLabelColor
+        let stack = NSStackView(views: [heading, checkbox, detail])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 9
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        guard let content = window.contentView else { return }
+        content.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 22),
+            stack.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -22),
+            stack.topAnchor.constraint(equalTo: content.topAnchor, constant: 21),
+            detail.widthAnchor.constraint(equalTo: stack.widthAnchor)
+        ])
+        settingsWindow = window
+        window.center()
+        NSApp.activate()
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    @objc private func toggleExperimentalProgress(_ item: NSButton) {
+        let enabled = item.state == .on
+        UserDefaults.standard.set(enabled, forKey: experimentalProgressKey)
+        if let preview = statusItem.menu?.items.first(where: { $0.action == #selector(toggleTimelinePreview(_:)) }) {
+            preview.isHidden = !enabled
+            if !enabled { preview.state = .off }
+        }
+        overlay?.setExperimentalProgress(enabled)
+    }
+
     @objc private func toggleTimelinePreview(_ item: NSMenuItem) {
         let preview = item.state != .on
         item.state = preview ? .on : .off
@@ -234,7 +289,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         let frontmost = NSWorkspace.shared.frontmostApplication
         let app = frontmost?.processIdentifier == getpid() ? overlay?.actionApplication : frontmost
         menuActions.removeAll(keepingCapacity: true)
-        if let level = AudioControls.volume {
+        if experimentalProgressEnabled, let level = AudioControls.volume {
             let item = NSMenuItem(title: "Volume", action: nil, keyEquivalent: "")
             let view = NSView(frame: NSRect(x: 0, y: 0, width: 242, height: 42))
             let label = NSTextField(labelWithString: "Volume")
@@ -292,7 +347,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             appendMenuItem(group, to: menu)
         }
 
-        let availableSliders = SystemSlider.allCases.filter { $0.value != nil }
+        let availableSliders = experimentalProgressEnabled ? SystemSlider.allCases.filter { $0.value != nil } : []
         let group = NSMenuItem(title: "Control Strip", action: nil, keyEquivalent: "")
         let submenu = NSMenu()
         let automatic = submenu.addItem(withTitle: "Automatic Controls", action: #selector(chooseSystemSlider(_:)), keyEquivalent: "")
@@ -582,7 +637,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
                   self.statusItem.button != nil,
                   self.statusItem.menu?.items.contains(where: { $0.action == #selector(self.showStartupPanel) }) == true,
                   self.statusItem.menu?.items.contains(where: { $0.action == #selector(self.revealApplication) && $0.target === self }) == true,
-                  self.statusItem.menu?.items.contains(where: { $0.action == #selector(self.toggleTimelinePreview(_:)) }) == true,
+                  self.statusItem.menu?.items.contains(where: { $0.action == #selector(self.showSettings) }) == true,
+                  self.statusItem.menu?.items.first(where: { $0.action == #selector(self.toggleTimelinePreview(_:)) })?.isHidden == true,
+                  self.overlay?.experimentalProgressEnabled == false,
                   Bundle.main.bundleURL.pathExtension == "app",
                   FileManager.default.fileExists(atPath: Bundle.main.bundleURL.path),
                   self.overlay != nil
@@ -615,10 +672,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             let inlinePassed = self.verifyInlineButtonDispatch()
             let stableSplitPassed = self.overlay?.verifyUnchangedSplitReusesButtons() == true
             let chromiumPassed = BarActions.verifyChromiumCommandMatching()
+            let priorityPassed = BarActions.verifyStripOrdering()
             let pressPassed = TrackpadPressMonitor.verifyPressDispatch()
             let videoPassed = self.overlay?.verifyVideoTimelineContinuity() == true
-            guard compactPassed, inlinePassed, stableSplitPassed, chromiumPassed, pressPassed, videoPassed else {
-                let reason = "Control actions: compact and selected trackpad=\(compactPassed), inline=\(inlinePassed), stable split=\(stableSplitPassed), Chromium commands=\(chromiumPassed), press compatibility=\(pressPassed), video timeline=\(videoPassed)."
+            guard compactPassed, inlinePassed, stableSplitPassed, chromiumPassed, priorityPassed, pressPassed, videoPassed else {
+                let reason = "Control actions: compact and selected trackpad=\(compactPassed), inline=\(inlinePassed), stable split=\(stableSplitPassed), Chromium commands=\(chromiumPassed), control priority=\(priorityPassed), press compatibility=\(pressPassed), video timeline=\(videoPassed)."
                 try? Data(reason.utf8).write(to: URL(fileURLWithPath: markerPath + ".error"))
                 exit(EXIT_FAILURE)
             }
@@ -639,7 +697,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
                 }
             }
             do {
-                try Data("ContextBar launched through Launch Services with a frontmost normal Status window\nInline and compact buttons executed their actions; selected trackpad action executed\nUnchanged split retained both views and executed the updated action\nChromium commands matched actionable menu and editing contexts\nClick compatibility and split video timeline passed\nRefresh updated permission status\nBoth settings actions opened and hid the status panel\n".utf8)
+                try Data("ContextBar launched through Launch Services with a frontmost normal Status window\nInline and compact buttons executed their actions; selected trackpad action executed\nUnchanged split retained both views and executed the updated action\nChromium commands matched actionable menu and editing contexts\nExperimental progress is off by default and media actions have contextual priority\nClick compatibility and split video timeline passed\nRefresh updated permission status\nBoth settings actions opened and hid the status panel\n".utf8)
                     .write(to: URL(fileURLWithPath: markerPath), options: .atomic)
                 NSApp.terminate(nil)
             } catch {

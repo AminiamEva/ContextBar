@@ -48,6 +48,40 @@ enum BarActions {
         return actions
     }
 
+    private static let mediaAdjustmentIDs: Set<String> = [
+        "volume-down", "volume-up", "brightness-down", "brightness-up"
+    ]
+    private static let mediaTransportIDs: Set<String> = [
+        "play", "pause", "play-pause", "previous-track", "next-track"
+    ]
+
+    static func stripOrder(context: [BarAction], pinned: [BarAction], system: [BarAction],
+                           media: Bool, systemOnly: Bool) -> [BarAction] {
+        if systemOnly { return system }
+        let utilities = system.filter { !mediaAdjustmentIDs.contains($0.id) && $0.id != "mute" }
+        if !media { return context + pinned + utilities }
+
+        let adjustments = system.filter { mediaAdjustmentIDs.contains($0.id) }
+        let transport = context.filter { mediaTransportIDs.contains($0.id) }
+        return adjustments + transport + context.filter { !mediaTransportIDs.contains($0.id) } + pinned + utilities
+    }
+
+    static func verifyStripOrdering() -> Bool {
+        func sample(_ id: String) -> BarAction {
+            BarAction(id: id, symbol: "circle", title: id) { true }
+        }
+        let context = ["back", "pause", "new-tab"].map(sample)
+        let pinned = ["app-pinned"].map(sample)
+        let system = ["volume-down", "volume-up", "brightness-down", "brightness-up", "mute",
+                      "mission-control", "screenshot"].map(sample)
+        let normal = stripOrder(context: context, pinned: pinned, system: system, media: false, systemOnly: false)
+        let media = stripOrder(context: context, pinned: pinned, system: system, media: true, systemOnly: false)
+        let manual = stripOrder(context: context, pinned: pinned, system: system, media: false, systemOnly: true)
+        return normal.map(\.id) == ["back", "pause", "new-tab", "app-pinned", "mission-control", "screenshot"]
+            && media.prefix(5).map(\.id) == ["volume-down", "volume-up", "brightness-down", "brightness-up", "pause"]
+            && manual.map(\.id) == system.map(\.id)
+    }
+
     static func context(for application: NSRunningApplication?) -> [BarAction] {
         guard AXIsProcessTrusted(), let application, application.processIdentifier != getpid()
         else { return [] }
@@ -280,8 +314,8 @@ enum BarActions {
             switch id {
             case "back", "forward": return ["history", "历史记录", "記錄", "历史", "歷史記錄"].contains(title)
             case "reload", "stop-loading": return ["view", "显示", "显示方式", "查看", "顯示方式"].contains(title)
-            case "new-tab", "close-tab", "duplicate-tab":
-                return ["file", "tab", "window", "文件", "檔案", "标签页", "分頁", "窗口", "視窗"].contains(title)
+            case "new-tab", "close-tab", "duplicate-tab", "reopen-tab":
+                return ["file", "tab", "window", "history", "文件", "檔案", "标签页", "分頁", "窗口", "視窗"].contains(title)
             default: return false
             }
         }
@@ -306,6 +340,10 @@ enum BarActions {
         Command(id: "new-tab", symbol: "plus.square.on.square", names: ["new tab", "open a new tab", "新建标签页", "新建标签"]),
         Command(id: "close-tab", symbol: "rectangle.badge.xmark", names: ["close tab", "关闭标签页"]),
         Command(id: "duplicate-tab", symbol: "rectangle.on.rectangle", names: ["duplicate tab", "复制标签页", "複製分頁"]),
+        Command(id: "reopen-tab", symbol: "arrow.counterclockwise", names: ["reopen closed tab", "reopen last closed tab", "重新打开关闭的标签页"]),
+        Command(id: "finder-window", symbol: "macwindow.badge.plus", names: ["new finder window", "新建 Finder 窗口".lowercased()]),
+        Command(id: "get-info", symbol: "info.circle", names: ["get info", "显示简介", "顯示簡介"]),
+        Command(id: "view-options", symbol: "list.bullet", names: ["show view options", "显示查看选项", "顯示顯示方式選項"]),
         Command(id: "quick-look", symbol: "eye", names: ["quick look", "快速查看", "快速查看项目"]),
         Command(id: "new-folder", symbol: "folder.badge.plus", names: ["new folder", "新建文件夹"]),
         Command(id: "undo", symbol: "arrow.uturn.backward", names: ["undo", "撤销", "复原"]),

@@ -4,7 +4,11 @@ ContextBar 面向搭载 Apple Silicon 的 MacBook，在 macOS 菜单栏的空白
 
 **Show Inline Controls** 控制菜单栏空白区的原生按钮。空间不足时会优先收起次要按钮。带刘海的屏幕上，控制条只在两侧都有可用空间时显示。空间不足时可从 ContextBar 菜单执行动作。无刘海时可使用紧凑控制项。刘海两侧分别布局，连续进度条共用一个进度坐标。按住任一 Option 键，用单指从内置触控板顶部触下并横移，可以预览选中的控件或进度。保持 Option，可以在顶部轻点确认，也可以直接按压触控板。滑动后单纯抬指会结束选择。普通鼠标点击继续透传。也可直接点击或拖动菜单栏内的控件。**Status…** 会保留最近的触摸检测结果。如果系统没有标记物理按压为触控板输入，可打开 **Trackpad Click Compatibility**。兼容模式只在按住 Option 且内置触控板顶部有一个有效触点时处理左键。若顶部触发范围太窄，可在 **Trackpad Top Edge** 中选择 **15%** 或 **20%**。
 
-## 跨刘海进度条
+## 自动控件和实验性进度条
+
+在普通应用中，控制条优先显示可用的应用命令、固定应用和系统工具。识别到媒体场景时，会优先显示设备支持的音量与亮度加减键。也可通过 **Control Strip → System Buttons** 手动使用系统按键。
+
+进度条和系统滑块默认关闭。要试用，请在 ContextBar 菜单的 **Settings… → Experimental** 勾选 **Enable progress bars and sliders**。
 
 从 ContextBar 状态菜单选择 **Preview Timeline**，在有足够空间的带刘海屏幕上检查两段接缝，无刘海时使用单段。拖动屏幕上的进度条可调整预览值。
 

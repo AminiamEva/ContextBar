@@ -24,6 +24,20 @@ final class MediaTimeline: PlaybackTimeline {
         "com.tencent.QQMusicMac"
     ]
 
+    static func isMediaContext(for application: NSRunningApplication?) -> Bool {
+        if BrowserMedia.snapshot()?.report.paused == false,
+           NSWorkspace.shared.runningApplications.contains(where: { BrowserMedia.supports($0) && !$0.isTerminated }) {
+            return true
+        }
+        guard let application else { return false }
+        if let bundle = application.bundleIdentifier,
+           audioPlayers.contains(bundle) || ["com.apple.QuickTimePlayerX", "org.videolan.vlc", "com.colliderli.iina"].contains(bundle) {
+            return true
+        }
+        guard AXIsProcessTrusted(), let media = findAvailable(for: application) else { return false }
+        return media is MediaTimeline
+    }
+
     static func findAvailable(for application: NSRunningApplication) -> (any PlaybackTimeline)? {
         if let browser = BrowserPlaybackTimeline(application: application) { return browser }
         if let foreground = find(in: application, backgroundAudio: false) { return foreground }
