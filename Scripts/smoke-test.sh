@@ -20,6 +20,7 @@ icon="$(plutil -extract CFBundleIconFile raw -o - "$app/Contents/Info.plist")"
 test "$icon" = AppIcon.icns
 test -s "$app/Contents/Resources/$icon"
 python3 "$(dirname "$0")/smoke-browser-media.py" "$app"
+python3 "$(dirname "$0")/smoke-update.py" "$app"
 open -n -W "$app" --args --smoke-test "$marker" &
 launcher_pid=$!
 

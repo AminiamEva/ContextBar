@@ -14,6 +14,10 @@ ContextBar requires **an Apple Silicon Mac and macOS 14 or later**.
 
 If a permission looks enabled but **Status…** shows it as missing, check that **Running copy** points to the app in **Applications**. Add that copy in System Settings and use **Restart ContextBar**.
 
+## Updates
+
+ContextBar checks for updates in the background and installs verified releases when you quit. Use **Check for Updates… → Update and Restart** to install one immediately. You can disable automatic installs under **Settings… → Updates**.
+
 ## Use ContextBar
 
 - **Click** a menu-bar button to use it. The available actions change with the active app and window. During playback, volume and brightness buttons move up in priority when your hardware supports them.

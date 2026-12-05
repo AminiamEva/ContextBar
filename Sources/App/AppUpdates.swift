@@ -96,6 +96,18 @@ enum AppUpdates {
         }.max(by: { isNewer($1.version, than: $0.version) })
     }
 
+    static func verifyReleaseSelection() -> Bool {
+        let asset = Asset(name: archiveName, size: 1024, digest: "sha256:" + String(repeating: "a", count: 64))
+        let releases = [
+            Release(tag_name: "v0.4.9", draft: false, assets: [asset]),
+            Release(tag_name: "v0.4.10", draft: false, assets: [asset]),
+            Release(tag_name: "v1.0.0", draft: true, assets: [asset]),
+            Release(tag_name: "v0.5.0", draft: false, assets: [Asset(name: archiveName, size: 1024, digest: nil)])
+        ]
+        return newest(in: releases, after: "0.4.8")?.version == "0.4.10"
+            && newest(in: releases, after: "0.4.10") == nil
+    }
+
     static func check() async throws -> Update? {
         let url = URL(string: "https://api.github.com/repos/\(repository)/releases?per_page=30")!
         var request = URLRequest(url: url, timeoutInterval: 25)
@@ -148,7 +160,7 @@ enum AppUpdates {
     }
 
     static func launchInstaller(relaunch: Bool) throws {
-        guard pending() != nil, let executable = Bundle.main.executableURL else { return }
+        guard pending() != nil, let executable = Bundle.main.executableURL else { throw UpdateError.invalidBundle }
         let app = Bundle.main.bundleURL.resolvingSymlinksInPath()
         let parent = app.deletingLastPathComponent()
         guard app.pathExtension == "app", !app.path.contains("/AppTranslocation/"),

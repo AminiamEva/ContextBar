@@ -788,6 +788,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
                   self.statusItem.menu?.items.contains(where: { $0.action == #selector(self.showStartupPanel) }) == true,
                   self.statusItem.menu?.items.contains(where: { $0.action == #selector(self.revealApplication) && $0.target === self }) == true,
                   self.statusItem.menu?.items.contains(where: { $0.action == #selector(self.showSettings) }) == true,
+                  self.statusItem.menu?.items.contains(where: { $0.action == #selector(self.checkForUpdates) }) == true,
                   self.statusItem.menu?.items.first(where: { $0.action == #selector(self.toggleTimelinePreview(_:)) })?.isHidden == true,
                   self.overlay?.experimentalProgressEnabled == false,
                   Bundle.main.bundleURL.pathExtension == "app",
@@ -823,11 +824,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             let stableSplitPassed = self.overlay?.verifyUnchangedSplitReusesButtons() == true
             let chromiumPassed = BarActions.verifyChromiumCommandMatching()
             let priorityPassed = BarActions.verifyStripOrdering()
+            let updatePassed = AppUpdates.verifyReleaseSelection()
             let settingsPassed = self.verifyExperimentalPreference()
             let pressPassed = TrackpadPressMonitor.verifyPressDispatch()
             let videoPassed = self.overlay?.verifyVideoTimelineContinuity() == true
-            guard compactPassed, inlinePassed, stableSplitPassed, chromiumPassed, priorityPassed, settingsPassed, pressPassed, videoPassed else {
-                let reason = "Control actions: compact and selected trackpad=\(compactPassed), inline=\(inlinePassed), stable split=\(stableSplitPassed), Chromium commands=\(chromiumPassed), control priority=\(priorityPassed), experimental settings=\(settingsPassed), press compatibility=\(pressPassed), video timeline=\(videoPassed)."
+            guard compactPassed, inlinePassed, stableSplitPassed, chromiumPassed, priorityPassed, settingsPassed, updatePassed, pressPassed, videoPassed else {
+                let reason = "Control actions: compact and selected trackpad=\(compactPassed), inline=\(inlinePassed), stable split=\(stableSplitPassed), Chromium commands=\(chromiumPassed), control priority=\(priorityPassed), experimental settings=\(settingsPassed), update selection=\(updatePassed), press compatibility=\(pressPassed), video timeline=\(videoPassed)."
                 try? Data(reason.utf8).write(to: URL(fileURLWithPath: markerPath + ".error"))
                 exit(EXIT_FAILURE)
             }
