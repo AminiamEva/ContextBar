@@ -23,6 +23,17 @@ app="$output_dir/ContextBar.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp -R Resources/EdgeMedia "$app/Contents/Resources/"
 install -m 755 "$binary_dir/ContextBar" "$app/Contents/MacOS/ContextBar"
+icon_temp="$(mktemp -d)"
+trap 'rm -rf "$icon_temp"' EXIT
+mkdir "$icon_temp/AppIcon.iconset"
+for size in 16 32 128 256 512; do
+    sips -z "$size" "$size" Resources/AppIcon.png \
+        --out "$icon_temp/AppIcon.iconset/icon_${size}x${size}.png" >/dev/null
+    retina_size=$((size * 2))
+    sips -z "$retina_size" "$retina_size" Resources/AppIcon.png \
+        --out "$icon_temp/AppIcon.iconset/icon_${size}x${size}@2x.png" >/dev/null
+done
+iconutil -c icns -o "$app/Contents/Resources/AppIcon.icns" "$icon_temp/AppIcon.iconset"
 cp Resources/Info.plist "$app/Contents/Info.plist"
 plutil -replace CFBundleShortVersionString -string "$version" "$app/Contents/Info.plist"
 plutil -replace CFBundleVersion -string "$build_number" "$app/Contents/Info.plist"

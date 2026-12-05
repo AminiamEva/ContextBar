@@ -8,6 +8,8 @@
     <string>ContextBar</string>
     <key>CFBundleExecutable</key>
     <string>ContextBar</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon.icns</string>
     <key>CFBundleIdentifier</key>
     <string>io.github.aminiameva.contextbar</string>
     <key>CFBundleInfoDictionaryVersion</key>
