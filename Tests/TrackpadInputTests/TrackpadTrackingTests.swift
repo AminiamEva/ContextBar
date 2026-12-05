@@ -2,6 +2,24 @@
 import XCTest
 
 final class TrackpadTrackingTests: XCTestCase {
+    func testAlignedTouchDecodesAfterHoverEvenWhenPathIDLooksLikeTouchState() {
+        var record = [UInt8](repeating: 0, count: 40)
+        var tracker = TrackpadTracking(topFraction: 0.12, controlCount: 4)
+        record.withUnsafeMutableBytes { bytes in
+            bytes.storeBytes(of: Int32(3), toByteOffset: 16, as: Int32.self)
+            bytes.storeBytes(of: Int32(2), toByteOffset: 20, as: Int32.self)
+            bytes.storeBytes(of: Float(0.72), toByteOffset: 32, as: Float.self)
+            bytes.storeBytes(of: Float(0.93), toByteOffset: 36, as: Float.self)
+            tracker.receive(ContactFrame.decode(bytes.baseAddress, count: 1))
+            XCTAssertNil(tracker.selection)
+
+            bytes.storeBytes(of: Int32(3), toByteOffset: 20, as: Int32.self)
+            tracker.receive(ContactFrame.decode(bytes.baseAddress, count: 1))
+            XCTAssertEqual(tracker.selection, 2)
+            XCTAssertEqual(tracker.position, 0.72)
+        }
+    }
+
     func testMapsFullWidthAndTracksAcrossStrip() {
         var tracker = TrackpadTracking(topFraction: 0.12, controlCount: 5)
         tracker.receive(.contact(identifier: 1, x: 0, y: 0.89, began: true))

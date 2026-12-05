@@ -18,6 +18,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     private var menuActions: [BarAction] = []
     private var runningApplications: [NSRunningApplication] = []
     private var trackpadStatus = ""
+    private var trackpadProbe: DispatchWorkItem?
     private var settingsHint = ""
     private var lastActionStatus = ""
     private var lastPermissionCheck: Date?
@@ -45,7 +46,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             status.target = self
             let range = menu.addItem(withTitle: "Trackpad Top Edge", action: nil, keyEquivalent: "")
             let percentages = NSMenu()
-            for percentage in 10...12 {
+            for percentage in [10, 11, 12, 15, 20] {
                 let item = percentages.addItem(withTitle: "\(percentage)%", action: #selector(setTopPercentage(_:)), keyEquivalent: "")
                 item.target = self
                 item.tag = percentage
@@ -74,6 +75,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
                 self?.actionFinished(title, accepted: accepted)
             }
             pressMonitor.prepareAction = { [weak self] in self?.prepareTrackpadPress() }
+            pressMonitor.unverifiedPress = { [weak self] in
+                guard let self, self.modifierMonitor.optionDown, self.touchBackend.hasRecentContact else { return }
+                self.trackpadStatus = "A click arrived without a trackpad marker. The click was passed through."
+                self.updateStartupPanel()
+            }
             pressMonitor.pressEnded = { [weak self] in self?.overlay?.finishTrackpadDrag() }
             overlay?.pinnedActions = { [weak self] in self?.pinned.actions() ?? [] }
             overlay?.enabled = !UserDefaults.standard.bool(forKey: hideInlineKey)
@@ -132,7 +138,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         let message = overlay?.statusMessage ?? "The menu bar icon could not be created. Quit and reopen ContextBar."
         guard let startupPanel, startupPanel.isVisible else { return }
         var lines = [modifierMonitor.statusMessage, message]
-        if modifierMonitor.optionDown, !trackpadStatus.isEmpty {
+        if !trackpadStatus.isEmpty {
             lines.append(trackpadStatus)
         }
         if !settingsHint.isEmpty {
@@ -181,7 +187,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
     private var topPercentage: Int {
         let saved = UserDefaults.standard.integer(forKey: topPercentageKey)
-        return (10...12).contains(saved) ? saved : 12
+        return [10, 11, 12, 15, 20].contains(saved) ? saved : 12
     }
 
     @objc private func setTopPercentage(_ sender: NSMenuItem) {
@@ -309,9 +315,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     private func perform(_ action: BarAction) {
         let accepted = action.perform()
         actionFinished(action.title, accepted: accepted)
-        if action.id == "mute" || action.id == "volume-up" || !accepted {
-            overlay?.invalidate()
-        }
+        overlay?.showActionFeedback(for: action.id, accepted: accepted)
     }
 
     private func actionFinished(_ title: String, accepted: Bool) {
@@ -330,27 +334,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         statusItem.button?.toolTip = !down && !lastActionStatus.isEmpty ? lastActionStatus : label
         statusItem.button?.contentTintColor = down ? .controlAccentColor : nil
         if down, let overlay, overlay.trackpadControlCount > 0 {
+            trackpadProbe?.cancel()
             let result = touchBackend.start(topFraction: Float(topPercentage) / 100,
                                             controlCount: overlay.trackpadControlCount,
-                                            continuous: overlay.usesContinuousInput) { [weak self] index, position in
+                                            continuous: overlay.usesContinuousInput) { [weak self] index, position, touched in
                 guard let self, self.modifierMonitor.optionDown else { return }
-                self.overlay?.setSelection(index, position: position)
-                self.touchConfirmation.updateContact(present: position != nil)
-                if self.touchConfirmation.isReady {
-                    if self.pressMonitor.arm() {
-                        self.trackpadStatus = "Press the trackpad to use the selected control."
-                        self.watchForLostTouch()
-                    } else {
-                        self.trackpadStatus = "macOS did not enable trackpad click handling. Click the menu bar control with the pointer."
-                    }
-                } else {
-                    self.clearConfirmation()
-                }
-                self.updateStartupPanel()
+                self.updateTrackpadSelection(index, position: position, touched: touched)
             }
             switch result {
             case .listening:
-                trackpadStatus = "Touch the top edge of the built-in trackpad with one finger."
+                trackpadStatus = "Waiting for touch on the built-in trackpad."
+                _ = pressMonitor.arm()
+                let probe = DispatchWorkItem { [weak self] in
+                    guard let self, self.modifierMonitor.optionDown, !self.touchBackend.receivedTouchFrames else { return }
+                    self.trackpadStatus = "No touch frames received. Hold Option, lift your fingers, then touch the top edge."
+                    self.updateStartupPanel()
+                }
+                trackpadProbe = probe
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: probe)
             case .frameworkUnavailable:
                 trackpadStatus = "The trackpad interface is unavailable on this system."
             case .builtInTrackpadUnavailable:
@@ -360,8 +361,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             }
         } else {
             cancelTrackpadSelection()
-            trackpadStatus = down ? "Use the ContextBar menu when there is no visible strip." : ""
+            if down { trackpadStatus = "There is no visible strip to select. Use the ContextBar menu." }
         }
+        updateStartupPanel()
+    }
+
+    private func updateTrackpadSelection(_ index: Int?, position: Float?, touched: Bool) {
+        let previousTitle = overlay?.selectedTitle
+        overlay?.setSelection(index, position: position)
+        if position != nil, let title = overlay?.selectedTitle, title != previousTitle {
+            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+        }
+        touchConfirmation.updateContact(present: position != nil)
+        if touchConfirmation.isReady {
+            if pressMonitor.arm() {
+                trackpadStatus = "Selected: \(overlay?.selectedTitle ?? "Control"). Press the trackpad to use it."
+                watchForLostTouch()
+            } else {
+                trackpadStatus = "Touch detected. macOS did not enable trackpad click handling."
+            }
+        } else if position == nil {
+            clearConfirmation()
+            trackpadStatus = touched ? "Touch detected. Start with one finger at the top edge."
+                : "Touch released. Start a new selection at the top edge."
+        }
+        let symbol = position == nil ? (touched ? "hand.point.up.left" : "option") : "hand.tap"
+        statusItem.button?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: trackpadStatus)
+        statusItem.button?.toolTip = trackpadStatus
         updateStartupPanel()
     }
 
@@ -372,6 +398,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     }
 
     private func cancelTrackpadSelection() {
+        trackpadProbe?.cancel()
+        trackpadProbe = nil
         clearConfirmation()
         touchConfirmation.updateContact(present: false)
         touchBackend.stop()
@@ -387,9 +415,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
     @objc private func checkTouch(_ timer: Timer) {
         guard !touchBackend.hasRecentContact else { return }
-        clearConfirmation()
-        touchConfirmation.updateContact(present: false)
-        overlay?.setSelection(nil, position: nil)
+        updateTrackpadSelection(nil, position: nil, touched: false)
     }
 
     private func prepareTrackpadPress() -> (() -> Void)? {
@@ -526,7 +552,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
                 }
             }
             self.overlay?.refreshNow()
-            guard AXIsProcessTrusted() || self.overlay?.hasCompactControls == true else {
+            guard AXIsProcessTrusted() || self.overlay?.needsCompactFallback == false
+                || self.overlay?.hasCompactControls == true else {
                 try? Data("Could not create native compact menu bar controls.".utf8)
                     .write(to: URL(fileURLWithPath: markerPath + ".error"))
                 exit(EXIT_FAILURE)

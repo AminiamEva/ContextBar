@@ -57,6 +57,8 @@ final class MenuBarOverlay: NSObject {
     private var sessionActive = true
     private var sleeping = false
     private var optionDown = false
+    private var pendingFocusRefresh = false
+    private var lastDisplayRequiredSplit = false
     private var selection: Int?
     var statusDidChange: ((String) -> Void)?
     private(set) var statusMessage = "Checking the menu bar…" {
@@ -79,6 +81,8 @@ final class MenuBarOverlay: NSObject {
     }
 
     private var hasCompactButtons: Bool { compactButtons.contains { $0.isVisible } }
+
+    var needsCompactFallback: Bool { !lastDisplayRequiredSplit }
 
     var hasCompactControls: Bool {
         hasCompactButtons || (compactItem?.isVisible == true && compactView != nil)
@@ -116,8 +120,8 @@ final class MenuBarOverlay: NSObject {
         invalidate()
     }
 
-    func invalidate() {
-        hideStrip()
+    func invalidate(hideImmediately: Bool = false) {
+        if hideImmediately || !enabled || !sessionActive || sleeping { hideStrip() }
         refreshTimer?.invalidate()
         refreshTimer = nil
         guard sessionActive, !sleeping else {
@@ -155,6 +159,10 @@ final class MenuBarOverlay: NSObject {
     func setOptionDown(_ down: Bool) {
         optionDown = down
         if !down {
+            if pendingFocusRefresh {
+                pendingFocusRefresh = false
+                invalidate()
+            }
             finishTrackpadDrag()
             selection = nil
             touchProgress = nil
@@ -213,6 +221,16 @@ final class MenuBarOverlay: NSObject {
         refreshProgress()
     }
 
+    func showActionFeedback(for id: String, accepted: Bool) {
+        segments.forEach { $0.flash(actionID: id, accepted: accepted) }
+    }
+
+    var selectedTitle: String? {
+        if timelineEnabled, touchProgress != nil { return systemSlider?.title ?? "Playback Position" }
+        guard let selection, displayedActions.indices.contains(selection) else { return nil }
+        return displayedActions[selection].title
+    }
+
     private func refreshSelection() {
         segments.forEach { $0.setSelection(selection, optionDown: optionDown) }
         for item in compactButtons where item.isVisible {
@@ -249,7 +267,8 @@ final class MenuBarOverlay: NSObject {
         if hasCompactControls,
            notification.name == NSWindow.didMoveNotification
              || notification.name == NSWindow.didChangeOcclusionStateNotification { return }
-        invalidate()
+        invalidate(hideImmediately: notification.name == NSWorkspace.activeSpaceDidChangeNotification
+            || notification.name == NSApplication.didChangeScreenParametersNotification)
     }
 
     @objc private func sessionResigned(_ notification: Notification) {
@@ -276,6 +295,7 @@ final class MenuBarOverlay: NSObject {
 
     @objc private func update(_ timer: Timer) {
         refreshTimer = nil
+        hideStrip()
         updateLayout()
     }
 
@@ -294,10 +314,15 @@ final class MenuBarOverlay: NSObject {
             statusMessage = "Inline controls are hidden. Actions are available in the ContextBar menu."
             return
         }
+        if let screen = anchor.window?.screen ?? NSScreen.main {
+            lastDisplayRequiredSplit = screen.safeAreaInsets.top > 0
+                || (screen.auxiliaryTopLeftArea != nil && screen.auxiliaryTopRightArea != nil)
+        }
+        let requireSplit = lastDisplayRequiredSplit
         statusMessage = "Accessibility is required to locate the app menus."
         var usingInline = false
         defer {
-            if !usingInline { showCompact(for: frontmost) }
+            if !usingInline, !requireSplit { showCompact(for: frontmost) }
         }
         guard AXIsProcessTrusted() else {
             focusObserver = nil
@@ -313,7 +338,14 @@ final class MenuBarOverlay: NSObject {
 
         if focusObserver?.isWatching(frontmost) != true {
             let observer = FocusObserver(pid: frontmost.processIdentifier)
-            observer.changed = { [weak self] in self?.invalidate() }
+            observer.changed = { [weak self] in
+                guard let self else { return }
+                if self.optionDown {
+                    self.pendingFocusRefresh = true
+                } else {
+                    self.invalidate()
+                }
+            }
             focusObserver = observer
         }
 
@@ -333,7 +365,7 @@ final class MenuBarOverlay: NSObject {
            right.minX > left.maxX {
             cutout = CGRect(x: left.maxX, y: bar.minY,
                             width: right.minX - left.maxX, height: bar.height)
-        } else if screen.safeAreaInsets.top > 0 {
+        } else if requireSplit {
             statusMessage = "The display reports an obstruction but its exact edges are unavailable."
             return
         }
@@ -354,7 +386,9 @@ final class MenuBarOverlay: NSObject {
         }
 
         let spans = MenuBarGeometry.availableSpans(in: bar, after: menus, before: items, excluding: cutout)
-        if let layout = MenuBarGeometry.timeline(in: spans) {
+            .map { CGRect(x: $0.minX, y: anchorFrame.midY - anchorFrame.height / 2,
+                          width: $0.width, height: anchorFrame.height) }
+        if let layout = MenuBarGeometry.timeline(in: spans, requireSplit: requireSplit) {
             if let systemSlider, let value = systemSlider.value {
                 show(layout, progress: value)
                 usingInline = true
@@ -385,8 +419,9 @@ final class MenuBarOverlay: NSObject {
         available.append(contentsOf: context.dropFirst(3))
         available.append(contentsOf: pinned.dropFirst())
         available.append(contentsOf: system.dropFirst(2))
-        for count in stride(from: min(7, available.count), through: 1, by: -1) {
-            if let layout = MenuBarGeometry.buttons(in: spans, count: count) {
+        let minimumControls = requireSplit ? 2 : 1
+        for count in stride(from: min(7, available.count), through: minimumControls, by: -1) {
+            if let layout = MenuBarGeometry.buttons(in: spans, count: count, requireSplit: requireSplit) {
                 displayedActions = Array(available.prefix(count))
                 show(layout, progress: nil)
                 usingInline = true
@@ -401,7 +436,9 @@ final class MenuBarOverlay: NSObject {
                 return
             }
         }
-        statusMessage = "There is not enough room for inline controls. Open the ContextBar menu for actions."
+        statusMessage = requireSplit
+            ? "Controls need room on both sides of the camera cutout. Open the ContextBar menu for actions."
+            : "There is not enough room for inline controls. Open the ContextBar menu for actions."
     }
 
     private func observeTimeline(_ player: MediaTimeline) {
@@ -467,7 +504,7 @@ final class MenuBarOverlay: NSObject {
             let action = actions[index]
             button.tag = index
             button.image = NSImage(systemSymbolName: action.symbol, accessibilityDescription: action.title)?
-                .withSymbolConfiguration(.init(pointSize: 20, weight: .semibold))
+                .withSymbolConfiguration(.init(pointSize: 16, weight: .medium))
             button.imageScaling = .scaleNone
             button.toolTip = action.title
             button.setAccessibilityLabel(action.title)

@@ -9,6 +9,7 @@ final class TrackpadPressMonitor {
     private var buttons = TrackpadPressPair()
     private var armed = false
     private var drainTimer: Timer?
+    var unverifiedPress: (() -> Void)?
     var pressEnded: (() -> Void)?
     var prepareAction: (() -> (() -> Void)?)?
 
@@ -69,10 +70,14 @@ final class TrackpadPressMonitor {
         case .leftMouseDown:
             let touch = event.getIntegerValueField(.mouseEventSubtype) == Int64(NSEvent.EventSubtype.touch.rawValue)
             let number = event.getIntegerValueField(.mouseEventNumber)
-            guard armed, touch, number > 0, !buttons.isPaired,
+            guard armed, !buttons.isPaired,
                   event.flags.contains(.maskAlternate),
-                  event.flags.intersection([.maskCommand, .maskControl, .maskShift]).isEmpty,
-                  let action = prepareAction?(), buttons.begin(number: number)
+                  event.flags.intersection([.maskCommand, .maskControl, .maskShift]).isEmpty else { return false }
+            guard touch, number > 0 else {
+                DispatchQueue.main.async { [weak self] in self?.unverifiedPress?() }
+                return false
+            }
+            guard let action = prepareAction?(), buttons.begin(number: number)
             else { return false }
 
             armed = false

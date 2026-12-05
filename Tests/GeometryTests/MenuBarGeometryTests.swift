@@ -9,6 +9,21 @@ final class MenuBarGeometryTests: XCTestCase {
     private let status = [CGRect(x: -240, y: 700, width: 30, height: 24),
                           CGRect(x: -90, y: 700, width: 30, height: 24)]
 
+    func testNotchedStripNeverFallsBackToOneSide() throws {
+        let narrowLeft = CGRect(x: 500, y: 0, width: 34, height: 32)
+        let wideRight = CGRect(x: 700, y: 0, width: 300, height: 32)
+        XCTAssertNil(MenuBarGeometry.buttons(in: [narrowLeft, wideRight], count: 4, requireSplit: true))
+        XCTAssertNil(MenuBarGeometry.buttons(in: [wideRight], count: 4, requireSplit: true))
+        XCTAssertNil(MenuBarGeometry.timeline(in: [narrowLeft, wideRight], requireSplit: true))
+        XCTAssertNil(MenuBarGeometry.timeline(in: [wideRight], requireSplit: true))
+
+        let left = CGRect(x: 460, y: 0, width: 74, height: 32)
+        let layout = try XCTUnwrap(MenuBarGeometry.buttons(in: [left, wideRight], count: 4, requireSplit: true))
+        XCTAssertEqual(layout.slices.count, 2)
+        XCTAssertEqual(layout.slices[0].frame.maxX, left.maxX)
+        XCTAssertEqual(layout.slices[1].frame.minX, wideRight.minX)
+    }
+
     func testUsesGlobalCoordinatesWithoutNotch() throws {
         let layout = try XCTUnwrap(MenuBarGeometry.buttons(in: spans(), count: 5))
         XCTAssertEqual(layout.slices.map(\.frame), [CGRect(x: -554, y: 700, width: 250, height: 24)])

@@ -10,6 +10,8 @@ final class StripSegmentView: NSView {
     private let actions: [BarAction]
     private var currentProgress: CGFloat?
     private var activeControl: Int?
+    private var feedback: (index: Int, accepted: Bool)?
+    private var feedbackReset: DispatchWorkItem?
     private var pointerTracking = false
     var actionInvoked: ((BarAction) -> Void)?
     var isDecorative = false
@@ -27,7 +29,7 @@ final class StripSegmentView: NSView {
             button.title = ""
             button.isBordered = false
             button.image = NSImage(systemSymbolName: action.symbol, accessibilityDescription: action.title)?
-                .withSymbolConfiguration(.init(pointSize: min(23, max(18, slice.frame.height * 0.63)), weight: .semibold))
+                .withSymbolConfiguration(.init(pointSize: min(18, max(13, slice.frame.height * 0.53)), weight: .medium))
             button.imageScaling = .scaleNone
             button.toolTip = action.title
             button.setAccessibilityLabel(action.title)
@@ -58,6 +60,19 @@ final class StripSegmentView: NSView {
         }
     }
 
+    func flash(actionID: String, accepted: Bool) {
+        guard let index = actions.firstIndex(where: { $0.id == actionID }) else { return }
+        feedbackReset?.cancel()
+        feedback = (index, accepted)
+        needsDisplay = true
+        let reset = DispatchWorkItem { [weak self] in
+            self?.feedback = nil
+            self?.needsDisplay = true
+        }
+        feedbackReset = reset
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: reset)
+    }
+
     func setProgress(_ progress: CGFloat) {
         guard progress != currentProgress else { return }
         currentProgress = progress
@@ -69,7 +84,7 @@ final class StripSegmentView: NSView {
         guard !buttons.isEmpty else { return }
         let width = bounds.width / CGFloat(buttons.count)
         for (index, icon) in buttons.enumerated() {
-            icon.frame = CGRect(x: CGFloat(index) * width, y: 0, width: width, height: bounds.height)
+            icon.frame = CGRect(x: CGFloat(index) * width, y: 0, width: width, height: max(0, bounds.height - 2))
         }
     }
 
@@ -80,8 +95,13 @@ final class StripSegmentView: NSView {
         } else {
             let width = bounds.width / CGFloat(max(1, buttons.count))
             for index in buttons.indices {
-                let tint = activeControl == index ? NSColor.controlAccentColor.withAlphaComponent(0.18)
-                    : NSColor.labelColor.withAlphaComponent(0.085)
+                let tint: NSColor
+                if let feedback, feedback.index == index {
+                    tint = (feedback.accepted ? NSColor.controlAccentColor : .systemOrange).withAlphaComponent(0.38)
+                } else {
+                    tint = activeControl == index ? NSColor.controlAccentColor.withAlphaComponent(0.22)
+                        : NSColor.labelColor.withAlphaComponent(0.085)
+                }
                 tint.setFill()
                 let cell = CGRect(x: CGFloat(index) * width, y: 0, width: width, height: bounds.height)
                 NSBezierPath(roundedRect: cell.insetBy(dx: 2, dy: 2), xRadius: 6, yRadius: 6).fill()

@@ -23,9 +23,10 @@ enum BarActions {
                 BarAction(id: "brightness-up", symbol: "sun.max", title: "Brightness Up") { BuiltInBrightness.adjust(by: 0.0625) }
             ]
         }
-        if let muted = AudioControls.isMuted {
-            actions.append(BarAction(id: "mute", symbol: muted ? "speaker.wave.2" : "speaker.slash",
-                                     title: muted ? "Unmute" : "Mute") { AudioControls.toggleMute() })
+        if AudioControls.isMuted != nil {
+            actions.append(BarAction(id: "mute", symbol: "speaker.slash", title: "Mute / Unmute") {
+                AudioControls.toggleMute()
+            })
         }
         if let missionControl = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.exposelauncher") {
             actions.append(BarAction(id: "mission-control", symbol: "rectangle.on.rectangle",
@@ -99,7 +100,7 @@ enum BarActions {
         let scope = command.map { [$0] } ?? commands
         var targets: [String: [Target]] = [:]
 
-        func collect(_ item: AXUIElement, window: AXUIElement?) {
+        func collect(_ item: AXUIElement, window: AXUIElement?, deadline: TimeInterval, mayOpenSubmenu: Bool = true) {
             let fromToolbar = window != nil
             let attributes = fromToolbar
                 ? [kAXRoleAttribute, kAXEnabledAttribute, kAXTitleAttribute, kAXDescriptionAttribute, kAXHelpAttribute]
@@ -113,8 +114,18 @@ enum BarActions {
             for title in values.dropFirst(2).compactMap({ $0 as? String }) {
                 guard let match = scope.first(where: {
                     (!fromToolbar || $0.canUseToolbar) && $0.matches(normalized(title))
-                }), targets[match.id, default: []].count < 2,
-                actions(of: item).contains(kAXPressAction) else { continue }
+                }), targets[match.id, default: []].count < 2 else { continue }
+                if !fromToolbar, let submenu = children(of: item, limit: 1).first,
+                   attribute(submenu, kAXRoleAttribute) as? String == kAXMenuRole {
+                    if mayOpenSubmenu {
+                        for child in children(of: submenu, limit: 16) {
+                            guard ProcessInfo.processInfo.systemUptime < deadline else { break }
+                            collect(child, window: nil, deadline: deadline, mayOpenSubmenu: false)
+                        }
+                    }
+                    break
+                }
+                guard actions(of: item).contains(kAXPressAction) else { continue }
                 targets[match.id, default: []].append(Target(element: item, title: title, window: window))
                 break
             }
@@ -136,7 +147,7 @@ enum BarActions {
             while index < pending.count, index < 48, ProcessInfo.processInfo.systemUptime < deadline {
                 let item = pending[index]
                 index += 1
-                collect(item, window: window)
+                collect(item, window: window, deadline: deadline)
                 if let role = attribute(item, kAXRoleAttribute) as? String,
                    role == kAXGroupRole || role == kAXToolbarRole, pending.count < 48 {
                     pending.append(contentsOf: children(of: item, limit: min(12, 48 - pending.count)))
@@ -151,7 +162,7 @@ enum BarActions {
             for menu in children(of: barItem, limit: 2) {
                 for item in children(of: menu, limit: 48) {
                     guard ProcessInfo.processInfo.systemUptime < deadline else { return targets }
-                    collect(item, window: nil)
+                    collect(item, window: nil, deadline: deadline)
                 }
             }
         }

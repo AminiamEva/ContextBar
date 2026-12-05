@@ -16,6 +16,8 @@ public final class MultitouchBackend {
 
     public init() {}
 
+    public var receivedTouchFrames: Bool { frameReceiver.receivedTouchFrames }
+
     public var hasRecentContact: Bool {
         activeDevice != nil && frameReceiver.hasRecentContact
     }
@@ -23,7 +25,7 @@ public final class MultitouchBackend {
     deinit { stop() }
 
     public func start(topFraction: Float, controlCount: Int, continuous: Bool,
-                      onPosition: @escaping (Int?, Float?) -> Void) -> StartResult {
+                      onPosition: @escaping (Int?, Float?, Bool) -> Void) -> StartResult {
         stop()
         guard let framework else { return .frameworkUnavailable }
         guard let list = framework.createList()?.takeRetainedValue(),
@@ -113,11 +115,18 @@ private final class FrameReceiver {
     private let lock = NSLock()
     private var token: UInt = 0
     private var tracking = TrackpadTracking(topFraction: 0.12, controlCount: 0)
-    private var layout: ContactLayout?
-    private var onPosition: ((Int?, Float?) -> Void)?
+    private var onPosition: ((Int?, Float?, Bool) -> Void)?
+    private var sawTouchFrame = false
+    private var hasContact = false
     private var continuous = false
     private var deliveryPending = false
     private var lastContactFrame: TimeInterval?
+
+    var receivedTouchFrames: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return sawTouchFrame
+    }
 
     var hasRecentContact: Bool {
         lock.lock()
@@ -127,12 +136,13 @@ private final class FrameReceiver {
     }
 
     func begin(topFraction: Float, controlCount: Int, continuous: Bool,
-               onPosition: @escaping (Int?, Float?) -> Void) -> UInt {
+               onPosition: @escaping (Int?, Float?, Bool) -> Void) -> UInt {
         lock.lock()
         defer { lock.unlock() }
         token += 1
         tracking = TrackpadTracking(topFraction: topFraction, controlCount: controlCount)
-        layout = nil
+        sawTouchFrame = false
+        hasContact = false
         deliveryPending = false
         lastContactFrame = nil
         self.continuous = continuous
@@ -154,10 +164,18 @@ private final class FrameReceiver {
 
         let previousSelection = tracking.selection
         let previousPosition = tracking.position
-        tracking.receive(decode(data, count: count))
+        let previouslyHadContact = hasContact
+        let frame = ContactFrame.decode(data, count: count)
+        switch frame {
+        case .contact, .ambiguous: hasContact = true
+        case .lifted: hasContact = false
+        }
+        if hasContact { sawTouchFrame = true }
+        tracking.receive(frame)
         lastContactFrame = tracking.position == nil ? nil : ProcessInfo.processInfo.systemUptime
         guard !deliveryPending,
-              previousSelection != tracking.selection || (continuous && previousPosition != tracking.position)
+              previouslyHadContact != hasContact || previousSelection != tracking.selection
+                  || (continuous && previousPosition != tracking.position)
         else { return }
 
         deliveryPending = true
@@ -174,56 +192,30 @@ private final class FrameReceiver {
         let selection = tracking.selection
         let position = tracking.position
         let action = onPosition
+        let touched = hasContact
         lock.unlock()
-        action?(selection, position)
+        action?(selection, position, touched)
     }
+}
 
-    private func decode(_ data: UnsafeRawPointer?, count: Int) -> ContactFrame {
+extension ContactFrame {
+    static func decode(_ data: UnsafeRawPointer?, count: Int) -> ContactFrame {
         if count == 0 { return .lifted }
         guard count == 1, let data else { return .ambiguous }
 
-        if layout == nil {
-            let aligned = ContactLayout.aligned.isPlausibleStart(data)
-            let packed = ContactLayout.packed.isPlausibleStart(data)
-            if aligned != packed {
-                layout = aligned ? .aligned : .packed
-            }
-        }
-        guard let layout else { return .ambiguous }
-        let state = layout.state(data)
+        // The 64-bit frame aligns its timestamp to 8 bytes, followed by the path ID and phase.
+        let state = data.loadUnaligned(fromByteOffset: 20, as: Int32.self)
         switch state {
         case 0, 1, 2, 5, 6, 7:
             return .lifted
         case 3, 4:
-            let identifier = data.loadUnaligned(fromByteOffset: layout.stateOffset - 4, as: Int32.self)
-            let (x, y) = layout.position(data)
+            let identifier = data.loadUnaligned(fromByteOffset: 16, as: Int32.self)
+            let x = data.loadUnaligned(fromByteOffset: 32, as: Float.self)
+            let y = data.loadUnaligned(fromByteOffset: 36, as: Float.self)
+            guard (0...1).contains(x), (0...1).contains(y) else { return .ambiguous }
             return .contact(identifier: identifier, x: x, y: y, began: state == 3)
         default:
             return .ambiguous
         }
-    }
-}
-
-private struct ContactLayout {
-    static let aligned = ContactLayout(stateOffset: 20, positionOffset: 32)
-    static let packed = ContactLayout(stateOffset: 16, positionOffset: 28)
-
-    let stateOffset: Int
-    let positionOffset: Int
-
-    func state(_ data: UnsafeRawPointer) -> Int32 {
-        data.loadUnaligned(fromByteOffset: stateOffset, as: Int32.self)
-    }
-
-    func position(_ data: UnsafeRawPointer) -> (Float, Float) {
-        (data.loadUnaligned(fromByteOffset: positionOffset, as: Float.self),
-         data.loadUnaligned(fromByteOffset: positionOffset + 4, as: Float.self))
-    }
-
-    func isPlausibleStart(_ data: UnsafeRawPointer) -> Bool {
-        guard (3...4).contains(state(data)) else { return false }
-        let (x, y) = position(data)
-        return (0...1).contains(x) && (0...1).contains(y)
-            && (x == 0 || x.isNormal) && (y == 0 || y.isNormal)
     }
 }

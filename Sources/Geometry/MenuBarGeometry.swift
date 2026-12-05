@@ -46,7 +46,7 @@ public enum MenuBarGeometry {
         }
     }
 
-    public static func buttons(in spans: [CGRect], count: Int, preferredWidth: Int = 50, minimumWidth: Int = 36) -> StripLayout? {
+    public static func buttons(in spans: [CGRect], count: Int, preferredWidth: Int = 50, minimumWidth: Int = 36, requireSplit: Bool = false) -> StripLayout? {
         guard count > 0, minimumWidth > 0, preferredWidth >= minimumWidth else { return nil }
         let widths = stride(from: preferredWidth, through: minimumWidth, by: -1).filter { width in
             spans.reduce(0) { total, span in total + Int(span.width) / width } >= count
@@ -54,7 +54,7 @@ public enum MenuBarGeometry {
         let splitWidth = spans.count == 2 && count > 1
             ? widths.first(where: { width in spans.allSatisfy { $0.width >= CGFloat(width) } })
             : nil
-        guard let width = splitWidth ?? widths.first else { return nil }
+        guard let width = requireSplit ? splitWidth : (splitWidth ?? widths.first) else { return nil }
 
         if spans.count == 2, count > 1 {
             let left = spans[0], right = spans[1]
@@ -85,7 +85,7 @@ public enum MenuBarGeometry {
         return StripLayout(slices: slices)
     }
 
-    public static func timeline(in spans: [CGRect]) -> StripLayout? {
+    public static func timeline(in spans: [CGRect], requireSplit: Bool = false) -> StripLayout? {
         let minimumTotal: CGFloat = 72
         let preferredTotal: CGFloat = 304
         let minimumSlice: CGFloat = 36
@@ -103,7 +103,7 @@ public enum MenuBarGeometry {
             }
         }
 
-        guard let span = spans.first(where: { $0.width >= minimumTotal }) else { return nil }
+        guard !requireSplit, let span = spans.first(where: { $0.width >= minimumTotal }) else { return nil }
         let frame = CGRect(x: span.minX, y: span.minY, width: min(span.width, preferredTotal), height: span.height)
         return StripLayout(slices: [StripSlice(frame: frame, logicalStart: 0)])
     }
