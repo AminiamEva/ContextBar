@@ -99,9 +99,6 @@ final class StripSegmentView: NSView {
     }
 
     private func drawTimeline(_ fraction: CGFloat) {
-        let tray = CGRect(x: bounds.minX, y: bounds.midY - 7, width: bounds.width, height: 14)
-        StripPalette.surface.setFill()
-        NSBezierPath(roundedRect: tray, xRadius: 5, yRadius: 5).fill()
         let track = CGRect(x: -slice.logicalStart, y: bounds.midY - 2, width: logicalWidth, height: 4)
         let path = NSBezierPath(roundedRect: track, xRadius: 2, yRadius: 2)
         NSGraphicsContext.saveGraphicsState()
@@ -177,15 +174,13 @@ final class StripSegmentView: NSView {
 }
 
 
-// The overlay sits over the desktop, where the wallpaper can be lighter than the app’s appearance.
 enum StripPalette {
     static let ink = NSColor(srgbRed: 0.09, green: 0.10, blue: 0.11, alpha: 1)
-    static let surface = NSColor(srgbRed: 0.92, green: 0.91, blue: 0.93, alpha: 1)
-    static let outline = NSColor(srgbRed: 0.69, green: 0.68, blue: 0.73, alpha: 1)
-    static let hover = NSColor(srgbRed: 0.86, green: 0.85, blue: 0.89, alpha: 1)
-    static let selected = NSColor(srgbRed: 0.80, green: 0.85, blue: 0.94, alpha: 1)
-    static let pressed = NSColor(srgbRed: 0.73, green: 0.78, blue: 0.89, alpha: 1)
-    static let rail = NSColor(srgbRed: 0.45, green: 0.45, blue: 0.51, alpha: 1)
+    static let surface = NSColor.labelColor.withAlphaComponent(0.085)
+    static let hover = NSColor.labelColor.withAlphaComponent(0.12)
+    static let selected = NSColor.controlAccentColor.withAlphaComponent(0.22)
+    static let pressed = NSColor.controlAccentColor.withAlphaComponent(0.31)
+    static let rail = NSColor.labelColor.withAlphaComponent(0.19)
 }
 
 private final class StripButton: NSButton {
@@ -228,15 +223,13 @@ private final class StripButton: NSButton {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        let fill = pressing ? StripPalette.pressed
-            : isTrackpadSelected ? StripPalette.selected
-            : hovering ? StripPalette.hover : StripPalette.surface
         let background = NSBezierPath(roundedRect: bounds.insetBy(dx: 2, dy: 2), xRadius: 6, yRadius: 6)
-        fill.setFill()
+        (isTrackpadSelected ? StripPalette.selected : StripPalette.surface).setFill()
         background.fill()
-        StripPalette.outline.setStroke()
-        background.lineWidth = 0.7
-        background.stroke()
+        if hovering || pressing {
+            (pressing ? StripPalette.pressed : StripPalette.hover).setFill()
+            background.fill()
+        }
         super.draw(dirtyRect)
     }
 }

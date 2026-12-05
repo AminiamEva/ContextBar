@@ -783,7 +783,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         segment.actionInvoked = { [weak self] in self?.perform($0) }
         let buttons = segment.subviews.compactMap { $0 as? NSButton }
         segment.layoutSubtreeIfNeeded()
-        guard buttons.count == 2, buttons.allSatisfy({ button in
+        guard StripPalette.surface.alphaComponent < 0.1,
+              StripPalette.hover.alphaComponent < 1,
+              StripPalette.selected.alphaComponent < 1,
+              StripPalette.pressed.alphaComponent < 1,
+              buttons.count == 2, buttons.allSatisfy({ button in
             (button.image != nil || !button.title.isEmpty) &&
             button.contentTintColor == StripPalette.ink &&
             button.frame.midY == segment.bounds.midY &&
@@ -891,7 +895,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
                 }
             }
             do {
-                try Data("ContextBar launched through Launch Services with a frontmost normal Status window\nInline controls retained dark glyphs in Dark Aqua and executed their actions; compact and trackpad actions executed\nSplit and compact buttons stayed visible during action and layout changes\nChromium commands matched actionable menu and editing contexts\nExperimental progress is off by default and media actions have contextual priority\nClick compatibility and split video timeline passed\nRefresh updated permission status\nBoth settings actions opened and hid the status panel\n".utf8)
+                try Data("ContextBar launched through Launch Services with a frontmost normal Status window\nInline controls retained dark glyphs and translucent backing in Dark Aqua and executed their actions; compact and trackpad actions executed\nSplit and compact buttons stayed visible during action and layout changes\nChromium commands matched actionable menu and editing contexts\nExperimental progress is off by default and media actions have contextual priority\nClick compatibility and split video timeline passed\nRefresh updated permission status\nBoth settings actions opened and hid the status panel\n".utf8)
                     .write(to: URL(fileURLWithPath: markerPath), options: .atomic)
                 NSApp.terminate(nil)
             } catch {
