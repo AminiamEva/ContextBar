@@ -87,6 +87,17 @@ final class MenuBarGeometryTests: XCTestCase {
         XCTAssertLessThanOrEqual(layout.slices[1].frame.maxX, anchor.minX - 28)
     }
 
+    func testCrowdedFinderLayoutDoesNotPackExtraButtonsAgainstSystemItems() throws {
+        let left = CGRect(x: 620, y: 0, width: 110, height: 34)
+        let right = CGRect(x: 930, y: 0, width: 360, height: 34)
+        XCTAssertNil(MenuBarGeometry.buttons(in: [left, right], count: 7, requireSplit: true, maximumPerSide: 4))
+        let layout = try XCTUnwrap(MenuBarGeometry.buttons(in: [left, right], count: 6,
+                                                          requireSplit: true, maximumPerSide: 4))
+        XCTAssertEqual(layout.slices[0].frame.width, 100)
+        XCTAssertEqual(layout.slices[1].frame.width, 200)
+        XCTAssertLessThan(layout.slices[1].frame.maxX, right.maxX - 44)
+    }
+
     func testTimelineJoinsAtSameLogicalPositionAndSkipsNotch() throws {
         let layout = try XCTUnwrap(MenuBarGeometry.timeline(in: spans(notch: notch)))
         let left = layout.slices[0].frame

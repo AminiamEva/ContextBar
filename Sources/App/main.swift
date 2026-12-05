@@ -64,6 +64,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             inline.state = UserDefaults.standard.bool(forKey: hideInlineKey) ? .off : .on
             let preview = menu.addItem(withTitle: "Preview Timeline", action: #selector(toggleTimelinePreview(_:)), keyEquivalent: "")
             preview.target = self
+            let edge = menu.addItem(withTitle: "Set Up Edge Media…", action: #selector(setUpEdgeMedia), keyEquivalent: "")
+            edge.target = self
             let reveal = menu.addItem(withTitle: "Show ContextBar in Finder", action: #selector(revealApplication), keyEquivalent: "")
             reveal.target = self
             menu.addItem(.separator())
@@ -178,6 +180,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         pressMonitor.acceptsUnmarkedPress.toggle()
         item.state = pressMonitor.acceptsUnmarkedPress ? .on : .off
         UserDefaults.standard.set(pressMonitor.acceptsUnmarkedPress, forKey: compatibleClickKey)
+    }
+
+    @objc private func setUpEdgeMedia() {
+        let alert = NSAlert()
+        do {
+            let folder = try BrowserMedia.register()
+            alert.messageText = "Enable media in Microsoft Edge"
+            alert.informativeText = "Open edge://extensions, turn on Developer mode, choose Load unpacked, and select the EdgeMedia folder shown in Finder. Reload your media tab."
+            alert.addButton(withTitle: "Show in Finder")
+            NSApp.activate()
+            alert.runModal()
+            NSWorkspace.shared.activateFileViewerSelecting([folder])
+        } catch {
+            alert.messageText = "Edge Media could not be set up"
+            alert.informativeText = error.localizedDescription
+            NSApp.activate()
+            alert.runModal()
+        }
     }
 
     @objc private func toggleInline(_ item: NSMenuItem) {
@@ -626,6 +646,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
                 exit(EXIT_FAILURE)
             }
         }
+    }
+}
+
+if CommandLine.arguments.dropFirst().first == BrowserMedia.origin {
+    do {
+        try BrowserMedia.runHost()
+        exit(EXIT_SUCCESS)
+    } catch {
+        fputs("ContextBar media host: \(error)\n", stderr)
+        exit(EXIT_FAILURE)
     }
 }
 

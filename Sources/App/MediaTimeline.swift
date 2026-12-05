@@ -2,7 +2,7 @@ import AppKit
 import CoreGraphics
 import ApplicationServices
 
-final class MediaTimeline {
+final class MediaTimeline: PlaybackTimeline {
     private let element: AXUIElement
     private let pid: pid_t
     private let window: AXUIElement
@@ -24,7 +24,8 @@ final class MediaTimeline {
         "com.tencent.QQMusicMac"
     ]
 
-    static func findAvailable(for application: NSRunningApplication) -> MediaTimeline? {
+    static func findAvailable(for application: NSRunningApplication) -> (any PlaybackTimeline)? {
+        if let browser = BrowserPlaybackTimeline(application: application) { return browser }
         if let foreground = find(in: application, backgroundAudio: false) { return foreground }
         let candidates = NSWorkspace.shared.runningApplications.filter {
             $0.processIdentifier != application.processIdentifier
@@ -164,8 +165,9 @@ final class MediaTimeline {
         }
     }
 
-    func matches(_ other: MediaTimeline) -> Bool {
-        pid == other.pid && backgroundAudio == other.backgroundAudio
+    func matches(_ other: any PlaybackTimeline) -> Bool {
+        guard let other = other as? MediaTimeline else { return false }
+        return pid == other.pid && backgroundAudio == other.backgroundAudio
             && CFEqual(window, other.window) && CFEqual(element, other.element)
     }
 

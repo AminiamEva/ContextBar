@@ -1,0 +1,25 @@
+{
+  "manifest_version": 3,
+  "name": "ContextBar Media for Edge",
+  "version": "1.0.0",
+  "description": "Shares playback position with ContextBar and applies seek requests on this Mac.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAqT6z+0fH9wAfuCw/HMYoYQzHg+tYjZkTBbDb9JZwwDAa1CrzaGlYOma+cR6y2PmRnf33UUCndjYbzhB5AJtmi2AfoP/jtMwuL/4n+WXslZV7FGMVo7XXeNGJwycMTmtydSmAnpdSMU+/L3P8IyBOzYkTUsByzbajzAzxkw79Z3npheV2s4sru+uW/c2MiF5HIV4rqMNWdOExrHyjzOco4OiKh+4rHiSqt9B3/oa8TqFUfhmQZTVPEJzLAlg9H/iZkvgK5zj9PieoifQh74kZsb5Y43w/WQVNqNsnHwNsitqGrFVNqcd8hazUSaTDINj3+vubpIILSoVCfbr7xbjVQwIDAQAB",
+  "permissions": [
+    "nativeMessaging"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ],
+      "all_frames": true,
+      "js": [
+        "media.js"
+      ]
+    }
+  ]
+}

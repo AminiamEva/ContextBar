@@ -11,6 +11,8 @@ final class StripSegmentView: NSView {
     private var currentProgress: CGFloat?
     private var activeControl: Int?
     private var pointerTracking = false
+    private var pointerInside = false
+    private var tracking: NSTrackingArea?
     var actionInvoked: ((BarAction) -> Void)?
     var isDecorative = false
     var pointerMoved: ((CGFloat, Bool) -> Void)?
@@ -105,8 +107,10 @@ final class StripSegmentView: NSView {
         NSGraphicsContext.restoreGraphicsState()
 
         NSColor.controlAccentColor.setFill()
-        let thumbX = min(track.maxX - 3, max(track.minX + 3, position))
-        NSBezierPath(ovalIn: CGRect(x: thumbX - 3, y: bounds.midY - 3, width: 6, height: 6)).fill()
+        let radius: CGFloat = pointerTracking ? 5.5 : pointerInside ? 4.5 : 3
+        let thumbX = min(track.maxX - radius, max(track.minX + radius, position))
+        NSBezierPath(ovalIn: CGRect(x: thumbX - radius, y: bounds.midY - radius,
+                                    width: radius * 2, height: radius * 2)).fill()
     }
 
     @objc private func invoke(_ sender: NSButton) {
@@ -119,8 +123,29 @@ final class StripSegmentView: NSView {
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { currentProgress != nil }
 
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        guard currentProgress != nil, !isDecorative else { return }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+                                  owner: self, userInfo: nil)
+        tracking = area
+        addTrackingArea(area)
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        pointerInside = true
+        needsDisplay = true
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        pointerInside = false
+        needsDisplay = true
+    }
+
     override func mouseDown(with event: NSEvent) {
         pointerTracking = currentProgress != nil && pointerMoved != nil
+        needsDisplay = true
         forward(event, commit: false)
     }
 
@@ -131,6 +156,7 @@ final class StripSegmentView: NSView {
     override func mouseUp(with event: NSEvent) {
         forward(event, commit: true)
         pointerTracking = false
+        needsDisplay = true
     }
 
     private func forward(_ event: NSEvent, commit: Bool) {
@@ -141,5 +167,47 @@ final class StripSegmentView: NSView {
 
 
 private final class StripButton: NSButton {
+    private var tracking: NSTrackingArea?
+    private var hovering = false
+    private var pressing = false
+
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+                                  owner: self, userInfo: nil)
+        tracking = area
+        addTrackingArea(area)
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        hovering = true
+        needsDisplay = true
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        hovering = false
+        needsDisplay = true
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        pressing = true
+        needsDisplay = true
+        displayIfNeeded()
+        super.mouseDown(with: event)
+        pressing = false
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        if hovering || pressing {
+            let color = pressing ? NSColor.controlAccentColor.withAlphaComponent(0.31)
+                : NSColor.labelColor.withAlphaComponent(0.12)
+            color.setFill()
+            NSBezierPath(roundedRect: bounds.insetBy(dx: 2, dy: 2), xRadius: 6, yRadius: 6).fill()
+        }
+        super.draw(dirtyRect)
+    }
 }

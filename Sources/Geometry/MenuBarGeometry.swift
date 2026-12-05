@@ -51,10 +51,11 @@ public enum MenuBarGeometry {
         }
     }
 
-    public static func buttons(in spans: [CGRect], count: Int, preferredWidth: Int = 50, minimumWidth: Int = 36, requireSplit: Bool = false) -> StripLayout? {
+    public static func buttons(in spans: [CGRect], count: Int, preferredWidth: Int = 50, minimumWidth: Int = 36, requireSplit: Bool = false, maximumPerSide: Int = .max) -> StripLayout? {
         guard count > 0, minimumWidth > 0, preferredWidth >= minimumWidth else { return nil }
+        guard maximumPerSide > 0 else { return nil }
         let widths = stride(from: preferredWidth, through: minimumWidth, by: -1).filter { width in
-            spans.reduce(0) { total, span in total + Int(span.width) / width } >= count
+            spans.reduce(0) { total, span in total + min(maximumPerSide, Int(span.width) / width) } >= count
         }
         let splitWidth = spans.count == 2 && count > 1
             ? widths.first(where: { width in spans.allSatisfy { $0.width >= CGFloat(width) } })
@@ -63,8 +64,8 @@ public enum MenuBarGeometry {
 
         if spans.count == 2, count > 1 {
             let left = spans[0], right = spans[1]
-            let leftCapacity = Int(left.width) / width
-            let rightCapacity = Int(right.width) / width
+            let leftCapacity = min(maximumPerSide, Int(left.width) / width)
+            let rightCapacity = min(maximumPerSide, Int(right.width) / width)
             if leftCapacity > 0, rightCapacity > 0 {
                 let leftCount = min(count - 1, leftCapacity, max(count - rightCapacity, (count + 1) / 2))
                 let leftWidth = CGFloat(leftCount * width)
@@ -79,7 +80,7 @@ public enum MenuBarGeometry {
         var remaining = count
         var offset: CGFloat = 0
         let slices = spans.compactMap { span -> StripSlice? in
-            let slots = min(remaining, Int(span.width) / width)
+            let slots = min(remaining, maximumPerSide, Int(span.width) / width)
             guard slots > 0 else { return nil }
             remaining -= slots
             let frame = CGRect(x: span.minX, y: span.minY, width: CGFloat(slots * width), height: span.height)

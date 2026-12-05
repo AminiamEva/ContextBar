@@ -37,7 +37,7 @@ final class MenuBarOverlay: NSObject {
     private var compactButtonActions: [BarAction] = []
     private var compactView: StripSegmentView?
     private var segments: [StripSegmentView] = []
-    private var timeline: MediaTimeline?
+    private var timeline: (any PlaybackTimeline)?
     private var focusObserver: FocusObserver?
     private var timelineEnabled = false
     private var previewTimeline = false
@@ -423,7 +423,7 @@ final class MenuBarOverlay: NSObject {
             RunLoop.main.add(timer, forMode: .common)
         }
 
-        let spans = MenuBarGeometry.availableSpans(in: bar, after: menus, before: items, excluding: cutout, cutoutPadding: 2, statusPadding: 28)
+        let spans = MenuBarGeometry.availableSpans(in: bar, after: menus, before: items, excluding: cutout, cutoutPadding: 2, statusPadding: 44)
             .map { CGRect(x: $0.minX, y: anchorFrame.midY - anchorFrame.height / 2,
                           width: $0.width, height: anchorFrame.height) }
         if let layout = MenuBarGeometry.timeline(in: spans, requireSplit: requireSplit) {
@@ -463,8 +463,9 @@ final class MenuBarOverlay: NSObject {
         available.append(contentsOf: pinned.dropFirst())
         available.append(contentsOf: system.dropFirst(2))
         let minimumControls = requireSplit ? 2 : 1
-        for count in stride(from: min(9, available.count), through: minimumControls, by: -1) {
-            if let layout = MenuBarGeometry.buttons(in: spans, count: count, requireSplit: requireSplit) {
+        for count in stride(from: min(requireSplit ? 8 : 9, available.count), through: minimumControls, by: -1) {
+            if let layout = MenuBarGeometry.buttons(in: spans, count: count, requireSplit: requireSplit,
+                                                     maximumPerSide: requireSplit ? 4 : .max) {
                 show(layout, progress: nil, actions: Array(available.prefix(count)))
                 usingInline = true
                 if let systemSlider {
@@ -483,7 +484,7 @@ final class MenuBarOverlay: NSObject {
             : "There is not enough room for inline controls. Open the ContextBar menu for actions."
     }
 
-    private func observeTimeline(_ player: MediaTimeline) {
+    private func observeTimeline(_ player: any PlaybackTimeline) {
         timeline = player
         player.didChange = { [weak self, weak player] in
             guard let self, let player, self.timeline === player else { return }

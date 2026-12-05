@@ -20,7 +20,8 @@ swift build --configuration release --arch arm64 -Xswiftc -warnings-as-errors
 binary_dir="$(swift build --configuration release --arch arm64 --show-bin-path)"
 
 app="$output_dir/ContextBar.app"
-mkdir -p "$app/Contents/MacOS"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+cp -R Resources/EdgeMedia "$app/Contents/Resources/"
 install -m 755 "$binary_dir/ContextBar" "$app/Contents/MacOS/ContextBar"
 cp Resources/Info.plist "$app/Contents/Info.plist"
 plutil -replace CFBundleShortVersionString -string "$version" "$app/Contents/Info.plist"
