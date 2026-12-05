@@ -25,22 +25,26 @@ public enum MenuBarGeometry {
         after applicationMenus: [CGRect],
         before statusItems: [CGRect],
         excluding cutout: CGRect?,
-        padding: CGFloat = 6
+        padding: CGFloat = 6,
+        cutoutPadding: CGFloat? = nil
     ) -> [CGRect] {
         let menus = applicationMenus.filter { $0.intersects(menuBar) }
         let status = statusItems.filter { $0.intersects(menuBar) }
         guard !menuBar.isEmpty, !menus.isEmpty, !status.isEmpty else { return [] }
 
-        let sides: [(CGFloat, CGFloat)]
+        let sides: [(CGFloat, CGFloat, CGFloat, CGFloat)]
         if let cutout, cutout.intersects(menuBar) {
-            sides = [(menuBar.minX, cutout.minX), (cutout.maxX, menuBar.maxX)]
+            let inset = cutoutPadding ?? padding
+            sides = [(menuBar.minX, cutout.minX, padding, inset), (cutout.maxX, menuBar.maxX, inset, padding)]
         } else {
-            sides = [(menuBar.minX, menuBar.maxX)]
+            sides = [(menuBar.minX, menuBar.maxX, padding, padding)]
         }
-        return sides.compactMap { left, right in
+        return sides.compactMap { left, right, leftInset, rightInset in
             let region = CGRect(x: left, y: menuBar.minY, width: right - left, height: menuBar.height)
-            let start = max(left, menus.filter { $0.intersects(region) }.map(\.maxX).max() ?? left) + padding
-            let end = min(right, status.filter { $0.intersects(region) }.map(\.minX).min() ?? right) - padding
+            let menuEnd = menus.filter { $0.intersects(region) }.map(\.maxX).max()
+            let statusStart = status.filter { $0.intersects(region) }.map(\.minX).min()
+            let start = max(left + leftInset, menuEnd.map { $0 + padding } ?? left)
+            let end = min(right - rightInset, statusStart.map { $0 - padding } ?? right)
             guard end > start else { return nil }
             return CGRect(x: start, y: region.minY, width: end - start, height: region.height)
         }

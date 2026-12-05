@@ -21,13 +21,15 @@ enum AudioControls {
     static var volume: Float32? { output.flatMap { volume(of: $0) } }
 
     private static func volume(of output: AudioDeviceID) -> Float32? {
-        let levels = volumeAddresses(for: output).compactMap { address -> Float32? in
-            var property = address
-            var value: Float32 = 0
-            return read(output, &property, &value) ? value : nil
+        for addresses in volumeAddressGroups(for: output) {
+            let levels = addresses.compactMap { address -> Float32? in
+                var property = address
+                var value: Float32 = 0
+                return read(output, &property, &value) && (0...1).contains(value) ? value : nil
+            }
+            if !levels.isEmpty { return levels.reduce(0, +) / Float32(levels.count) }
         }
-        guard !levels.isEmpty else { return nil }
-        return levels.reduce(0, +) / Float32(levels.count)
+        return nil
     }
 
     static var isMuted: Bool? { output.flatMap { muteState(of: $0) } }
@@ -55,17 +57,21 @@ enum AudioControls {
     }
 
     private static func adjust(_ output: AudioDeviceID, by change: Float32) -> Bool {
-        var changed = false
-        for var property in volumeAddresses(for: output) {
-            var value: Float32 = 0
-            guard read(output, &property, &value) else { continue }
-            value = max(0, min(1, value + change))
-            if write(output, &property, &value) { changed = true }
+        guard change.isFinite else { return false }
+        for addresses in volumeAddressGroups(for: output) {
+            var changed = false
+            for var property in addresses {
+                var value: Float32 = 0
+                guard read(output, &property, &value), (0...1).contains(value) else { continue }
+                value = max(0, min(1, value + change))
+                if write(output, &property, &value) { changed = true }
+            }
+            if changed {
+                if change > 0, muteState(of: output) == true { return setMute(false, on: output) }
+                return true
+            }
         }
-        if changed, change > 0, muteState(of: output) == true {
-            return setMute(false, on: output)
-        }
-        return changed
+        return false
     }
 
     static func toggleMute() -> Bool {
@@ -82,10 +88,10 @@ enum AudioControls {
         return changed
     }
 
-    private static func volumeAddresses(for device: AudioDeviceID) -> [AudioObjectPropertyAddress] {
+    private static func volumeAddressGroups(for device: AudioDeviceID) -> [[AudioObjectPropertyAddress]] {
+        let physical = writableAddresses(kAudioDevicePropertyVolumeScalar, device: device)
         var virtual = address(kAudioHardwareServiceDeviceProperty_VirtualMainVolume)
-        if settable(device, &virtual) { return [virtual] }
-        return writableAddresses(kAudioDevicePropertyVolumeScalar, device: device)
+        return settable(device, &virtual) ? [[virtual], physical] : [physical]
     }
 
     private static func muteAddresses(for device: AudioDeviceID) -> [AudioObjectPropertyAddress] {

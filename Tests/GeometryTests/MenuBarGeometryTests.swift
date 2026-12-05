@@ -58,6 +58,23 @@ final class MenuBarGeometryTests: XCTestCase {
         XCTAssertLessThan(layout.slices[1].frame.maxX, 1230)
     }
 
+    func testSplitFillsAvailableSlotsWithoutGrowingIntoNotchOrSystemControls() throws {
+        let screen = CGRect(x: 0, y: 0, width: 1710, height: 34)
+        let cutout = CGRect(x: 755, y: 0, width: 200, height: 34)
+        let commands = [CGRect(x: 0, y: 0, width: 590, height: 34)]
+        let extras = [CGRect(x: 1215, y: 0, width: 33, height: 34)]
+        let spans = MenuBarGeometry.availableSpans(in: screen, after: commands, before: extras,
+                                                   excluding: cutout, cutoutPadding: 2)
+        let layout = try XCTUnwrap(MenuBarGeometry.buttons(in: spans, count: 9, requireSplit: true))
+        let left = layout.slices[0].frame
+        let right = layout.slices[1].frame
+        XCTAssertGreaterThanOrEqual(left.minX, commands[0].maxX + 6)
+        XCTAssertEqual(left.maxX, cutout.minX - 2)
+        XCTAssertEqual(right.minX, cutout.maxX + 2)
+        XCTAssertLessThanOrEqual(right.maxX, extras[0].minX - 6)
+        XCTAssertEqual(layout.logicalWidth, 9 * 42)
+    }
+
     func testTimelineJoinsAtSameLogicalPositionAndSkipsNotch() throws {
         let layout = try XCTUnwrap(MenuBarGeometry.timeline(in: spans(notch: notch)))
         let left = layout.slices[0].frame

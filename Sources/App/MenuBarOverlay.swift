@@ -387,7 +387,7 @@ final class MenuBarOverlay: NSObject {
             return
         }
 
-        let spans = MenuBarGeometry.availableSpans(in: bar, after: menus, before: items, excluding: cutout)
+        let spans = MenuBarGeometry.availableSpans(in: bar, after: menus, before: items, excluding: cutout, cutoutPadding: 2)
             .map { CGRect(x: $0.minX, y: anchorFrame.midY - anchorFrame.height / 2,
                           width: $0.width, height: anchorFrame.height) }
         if let layout = MenuBarGeometry.timeline(in: spans, requireSplit: requireSplit) {
@@ -422,7 +422,7 @@ final class MenuBarOverlay: NSObject {
         available.append(contentsOf: pinned.dropFirst())
         available.append(contentsOf: system.dropFirst(2))
         let minimumControls = requireSplit ? 2 : 1
-        for count in stride(from: min(7, available.count), through: minimumControls, by: -1) {
+        for count in stride(from: min(9, available.count), through: minimumControls, by: -1) {
             if let layout = MenuBarGeometry.buttons(in: spans, count: count, requireSplit: requireSplit) {
                 show(layout, progress: nil, actions: Array(available.prefix(count)))
                 usingInline = true
@@ -504,8 +504,8 @@ final class MenuBarOverlay: NSObject {
             let index = actions.count - 1 - slot
             let action = actions[index]
             button.tag = index
-            button.image = NSImage(systemSymbolName: action.symbol, accessibilityDescription: action.title)?
-                .withSymbolConfiguration(.init(pointSize: 16, weight: .medium))
+            button.image = action.icon(size: 16, weight: .medium)
+            button.title = button.image == nil ? String(action.title.prefix(2)) : ""
             button.imageScaling = .scaleNone
             button.toolTip = action.title
             button.setAccessibilityLabel(action.title)

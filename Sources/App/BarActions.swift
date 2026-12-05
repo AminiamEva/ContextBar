@@ -6,6 +6,12 @@ struct BarAction {
     let symbol: String
     let title: String
     let perform: () -> Bool
+
+    func icon(size: CGFloat, weight: NSFont.Weight) -> NSImage? {
+        guard let image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)
+            ?? NSImage(systemSymbolName: "circle", accessibilityDescription: title) else { return nil }
+        return image.withSymbolConfiguration(.init(pointSize: size, weight: weight)) ?? image
+    }
 }
 
 enum BarActions {
@@ -47,25 +53,33 @@ enum BarActions {
         else { return [] }
 
         let pid = application.processIdentifier
-        let targets = discover(in: pid)
+        let chromium = application.bundleIdentifier.map(chromiumBrowsers.contains) ?? false
+        let targets = discover(in: pid, chromium: chromium)
         return commands.compactMap { command in
             guard let target = targets[command.id]?.first else { return nil }
             return BarAction(id: command.id, symbol: command.symbol, title: target.title) {
-                guard canAct(on: pid) else { return false }
-                if targetIsCurrent(target, command: command, pid: pid) {
-                    switch AXUIElementPerformAction(target.element, kAXPressAction as CFString) {
+                guard canAct(on: pid), !chromium || !command.editsText || editingContext(in: pid).allows(command)
+                else { return false }
+
+                var attempted: [AXUIElement] = []
+                func press(_ candidate: Target) -> Bool? {
+                    guard canAct(on: pid), targetIsCurrent(candidate, command: command, pid: pid),
+                          !attempted.contains(where: { CFEqual($0, candidate.element) })
+                    else { return nil }
+                    attempted.append(candidate.element)
+                    _ = AXUIElementSetMessagingTimeout(candidate.element, 0.25)
+                    switch AXUIElementPerformAction(candidate.element, kAXPressAction as CFString) {
                     case .success: return true
-                    case .invalidUIElement, .actionUnsupported: break
+                    case .invalidUIElement, .actionUnsupported, .notImplemented: return nil
                     default: return false
                     }
                 }
-                for candidate in discover(in: pid, only: command)[command.id] ?? [] {
-                    guard canAct(on: pid) else { return false }
-                    switch AXUIElementPerformAction(candidate.element, kAXPressAction as CFString) {
-                    case .success: return true
-                    case .invalidUIElement, .actionUnsupported: continue
-                    default: return false
-                    }
+
+                for candidate in (targets[command.id] ?? []) {
+                    if let result = press(candidate) { return result }
+                }
+                for candidate in discover(in: pid, chromium: chromium, only: command)[command.id] ?? [] {
+                    if let result = press(candidate) { return result }
                 }
                 return false
             }
@@ -94,13 +108,59 @@ enum BarActions {
         }
     }
 
-    private static func discover(in pid: pid_t, only command: Command? = nil) -> [String: [Target]] {
+    private static let chromiumBrowsers: Set<String> = [
+        "com.microsoft.edgemac", "com.microsoft.edgemac.Beta", "com.microsoft.edgemac.Dev",
+        "com.microsoft.edgemac.Canary", "com.google.Chrome", "com.google.Chrome.beta",
+        "com.google.Chrome.dev", "com.google.Chrome.canary", "com.brave.Browser"
+    ]
+
+    private struct EditingContext {
+        let editable: Bool
+        let hasSelection: Bool
+
+        func allows(_ command: Command) -> Bool {
+            switch command.id {
+            case "cut": return editable && hasSelection
+            case "copy": return hasSelection
+            default: return editable
+            }
+        }
+    }
+
+    private static func editingContext(in pid: pid_t) -> EditingContext {
         let root = AXUIElementCreateApplication(pid)
         _ = AXUIElementSetMessagingTimeout(root, 0.05)
-        let scope = command.map { [$0] } ?? commands
+        guard let field = elementAttribute(root, kAXFocusedUIElementAttribute) else {
+            return EditingContext(editable: false, hasSelection: false)
+        }
+        _ = AXUIElementSetMessagingTimeout(field, 0.05)
+        let role = attribute(field, kAXRoleAttribute) as? String
+        let editable = role == kAXTextFieldRole || role == kAXTextAreaRole
+            || (attribute(field, "AXEditable") as? Bool) == true
+        // Inspect the range without reading the selected text or clipboard.
+        let selection = attribute(field, kAXSelectedTextRangeAttribute)
+        var range = CFRange(location: 0, length: 0)
+        if let selection, CFGetTypeID(selection) == AXValueGetTypeID() {
+            let value = unsafeDowncast(selection, to: AXValue.self)
+            if AXValueGetType(value) == .cfRange { _ = AXValueGetValue(value, .cfRange, &range) }
+        }
+        return EditingContext(editable: editable, hasSelection: range.length > 0)
+    }
+
+    private static func discover(in pid: pid_t, chromium: Bool, only command: Command? = nil) -> [String: [Target]] {
+        let root = AXUIElementCreateApplication(pid)
+        _ = AXUIElementSetMessagingTimeout(root, 0.05)
+        var scope = command.map { [$0] } ?? commands
+        if chromium, scope.contains(where: \.editsText) {
+            let context = editingContext(in: pid)
+            scope.removeAll { $0.editsText && !context.allows($0) }
+        }
+        guard !scope.isEmpty else { return [:] }
         var targets: [String: [Target]] = [:]
 
-        func collect(_ item: AXUIElement, window: AXUIElement?, deadline: TimeInterval, mayOpenSubmenu: Bool = true) {
+        func collect(_ item: AXUIElement, window: AXUIElement?, deadline: TimeInterval,
+                     menuTitle: String? = nil, inspectSubmenu: Bool = true) {
+            _ = AXUIElementSetMessagingTimeout(item, 0.04)
             let fromToolbar = window != nil
             let attributes = fromToolbar
                 ? [kAXRoleAttribute, kAXEnabledAttribute, kAXTitleAttribute, kAXDescriptionAttribute, kAXHelpAttribute]
@@ -114,13 +174,14 @@ enum BarActions {
             for title in values.dropFirst(2).compactMap({ $0 as? String }) {
                 guard let match = scope.first(where: {
                     (!fromToolbar || $0.canUseToolbar) && $0.matches(normalized(title))
+                        && (!chromium || fromToolbar || $0.belongsToBrowserMenu(menuTitle))
                 }), targets[match.id, default: []].count < 2 else { continue }
                 if !fromToolbar, let submenu = children(of: item, limit: 1).first,
                    attribute(submenu, kAXRoleAttribute) as? String == kAXMenuRole {
-                    if mayOpenSubmenu {
+                    if inspectSubmenu {
                         for child in children(of: submenu, limit: 16) {
                             guard ProcessInfo.processInfo.systemUptime < deadline else { break }
-                            collect(child, window: nil, deadline: deadline, mayOpenSubmenu: false)
+                            collect(child, window: nil, deadline: deadline, menuTitle: menuTitle, inspectSubmenu: false)
                         }
                     }
                     break
@@ -159,10 +220,12 @@ enum BarActions {
         let deadline = ProcessInfo.processInfo.systemUptime + 0.095
         for barItem in children(of: menuBar, limit: 24) {
             guard ProcessInfo.processInfo.systemUptime < deadline else { break }
+            let menuTitle = chromium ? (attribute(barItem, kAXTitleAttribute) as? String).map(normalized) : nil
+            if chromium, !scope.contains(where: { $0.belongsToBrowserMenu(menuTitle) }) { continue }
             for menu in children(of: barItem, limit: 2) {
                 for item in children(of: menu, limit: 48) {
                     guard ProcessInfo.processInfo.systemUptime < deadline else { return targets }
-                    collect(item, window: nil, deadline: deadline)
+                    collect(item, window: nil, deadline: deadline, menuTitle: menuTitle)
                 }
             }
         }
@@ -206,6 +269,22 @@ enum BarActions {
              "play-pause", "next-track", "previous-track"].contains(id)
         }
 
+        var editsText: Bool {
+            ["undo", "redo", "cut", "copy", "paste"].contains(id)
+        }
+
+        func belongsToBrowserMenu(_ title: String?) -> Bool {
+            guard let title else { return false }
+            if editsText || id == "find" || id == "select-all" { return ["edit", "编辑", "編輯"].contains(title) }
+            switch id {
+            case "back", "forward": return ["history", "历史记录", "記錄", "历史", "歷史記錄"].contains(title)
+            case "reload", "stop-loading": return ["view", "显示", "显示方式", "查看", "顯示方式"].contains(title)
+            case "new-tab", "close-tab", "duplicate-tab":
+                return ["file", "tab", "window", "文件", "檔案", "标签页", "分頁", "窗口", "視窗"].contains(title)
+            default: return false
+            }
+        }
+
         func matches(_ title: String) -> Bool {
             if names.contains(title) { return true }
             guard ["undo", "redo", "quick-look"].contains(id) else { return false }
@@ -216,7 +295,7 @@ enum BarActions {
     private static let commands = [
         Command(id: "back", symbol: "chevron.left", names: ["back", "go back", "go to previous page", "go to the previous page", "后退", "返回"]),
         Command(id: "forward", symbol: "chevron.right", names: ["forward", "go forward", "go to next page", "go to the next page", "前进"]),
-        Command(id: "reload", symbol: "arrow.clockwise", names: ["reload", "reload page", "reload this page", "refresh page", "重新载入", "重新载入页面"]),
+        Command(id: "reload", symbol: "arrow.clockwise", names: ["reload", "reload page", "reload this page", "refresh", "refresh page", "refresh this page", "刷新", "重新载入", "重新载入页面"]),
         Command(id: "stop-loading", symbol: "xmark", names: ["stop loading", "stop loading this page", "停止载入"]),
         Command(id: "play", symbol: "play", names: ["play", "播放"]),
         Command(id: "pause", symbol: "pause", names: ["pause", "暂停"]),
@@ -225,6 +304,7 @@ enum BarActions {
         Command(id: "previous-track", symbol: "backward.end", names: ["previous track", "previous song", "skip to previous track", "上一首"]),
         Command(id: "new-tab", symbol: "plus.square.on.square", names: ["new tab", "open a new tab", "新建标签页", "新建标签"]),
         Command(id: "close-tab", symbol: "rectangle.badge.xmark", names: ["close tab", "关闭标签页"]),
+        Command(id: "duplicate-tab", symbol: "rectangle.on.rectangle", names: ["duplicate tab", "复制标签页", "複製分頁"]),
         Command(id: "quick-look", symbol: "eye", names: ["quick look", "快速查看", "快速查看项目"]),
         Command(id: "new-folder", symbol: "folder.badge.plus", names: ["new folder", "新建文件夹"]),
         Command(id: "undo", symbol: "arrow.uturn.backward", names: ["undo", "撤销", "复原"]),
@@ -237,7 +317,10 @@ enum BarActions {
     ]
 
     private static func normalized(_ title: String) -> String {
-        title.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ".…")))
+        let label = title.split(separator: "\t", maxSplits: 1).first.map(String.init) ?? title
+        let withoutShortcut = label.replacingOccurrences(of: #"\s*\([^()]*(?:⌘|⌥|⌃|⇧)[^()]*\)$"#,
+                                                         with: "", options: .regularExpression)
+        return withoutShortcut.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ".…")))
             .lowercased()
     }
 

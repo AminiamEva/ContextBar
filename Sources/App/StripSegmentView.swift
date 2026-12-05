@@ -24,10 +24,9 @@ final class StripSegmentView: NSView {
         actions = controls
         buttons = controls.enumerated().map { index, action in
             let button = StripButton()
-            button.title = ""
             button.isBordered = false
-            button.image = NSImage(systemSymbolName: action.symbol, accessibilityDescription: action.title)?
-                .withSymbolConfiguration(.init(pointSize: min(18, max(13, slice.frame.height * 0.53)), weight: .medium))
+            button.image = action.icon(size: min(18, max(13, slice.frame.height * 0.53)), weight: .medium)
+            button.title = button.image == nil ? String(action.title.prefix(2)) : ""
             button.imageScaling = .scaleNone
             button.toolTip = action.title
             button.setAccessibilityLabel(action.title)

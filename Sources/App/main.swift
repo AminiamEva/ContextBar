@@ -494,7 +494,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
                 performed.append("first")
                 return true
             },
-            BarAction(id: "second", symbol: "2.circle", title: "Second") {
+            BarAction(id: "second", symbol: "contextbar.nonexistent.test.symbol", title: "Second") {
                 performed.append("second")
                 return false
             }
@@ -508,6 +508,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         let buttons = segment.subviews.compactMap { $0 as? NSButton }
         segment.layoutSubtreeIfNeeded()
         guard buttons.count == 2, buttons.allSatisfy({ button in
+            (button.image != nil || !button.title.isEmpty) &&
             segment.hitTest(NSPoint(x: button.frame.midX, y: button.frame.midY)) === button
         }) else { return false }
         buttons[0].performClick(nil)
