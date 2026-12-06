@@ -23,6 +23,7 @@ For background updates, turn on **Install updates automatically** under **Settin
 ## Use ContextBar
 
 - **Click** a menu-bar button to use it. The available actions change with the active app and window. Supported players show **Play** or **Pause** according to their current state. Volume and brightness buttons briefly show the new level in the upper-right corner when your hardware supports adjustment.
+- **Screenshot** opens the macOS Screenshot toolbar. Keep **Shift–Command–5** enabled under **System Settings → Keyboard → Keyboard Shortcuts → Screenshots**.
 - **Hold Option** and slide one finger across the top edge of the built-in trackpad to select a control. Keep holding Option and press, or lift and tap the same spot to confirm.
 - Open the **ContextBar menu** to find more actions or pin your favorite apps. The menu also gives you access to controls when there's too little room beside the notch.
 

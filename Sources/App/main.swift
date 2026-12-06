@@ -571,7 +571,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
     private func perform(_ action: BarAction) {
         let accepted = action.perform()
-        actionFinished(action.title, accepted: accepted)
+        if action.id == ScreenshotShortcut.actionID {
+            let status = accepted ? "Sent the macOS Screenshot shortcut."
+                : (CGPreflightPostEventAccess() ? "Could not send the Screenshot shortcut."
+                   : "Screenshot requires ContextBar in System Settings → Accessibility.")
+            setLastActionStatus(status)
+        } else {
+            actionFinished(action.title, accepted: accepted)
+        }
         if let control = action.levelFeedback, let anchor = statusItem.button {
             levelFeedback.show(control, accepted: accepted, attachedTo: anchor)
         }
@@ -579,8 +586,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     }
 
     private func actionFinished(_ title: String, accepted: Bool) {
-        lastActionStatus = accepted ? "Last action: \(title) — accepted." : "Last action: \(title) — could not confirm."
-        statusItem.button?.toolTip = lastActionStatus
+        setLastActionStatus(accepted ? "Last action: \(title) — accepted." : "Last action: \(title) — could not confirm.")
+    }
+
+    private func setLastActionStatus(_ status: String) {
+        lastActionStatus = status
+        statusItem.button?.toolTip = status
         updateStartupPanel()
     }
 
@@ -826,6 +837,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         return experimentalProgressEnabled && overlay?.experimentalProgressEnabled == true && !preview.isHidden
     }
 
+    private func verifyScreenshotDispatch() -> Bool {
+        guard ScreenshotShortcut.verifyEvents(), let menu = statusItem.menu,
+              let item = menu.items.first(where: { $0.title == "Screenshot" && $0.target === self }),
+              item.action == #selector(invokeMenuAction(_:)),
+              menuActions.indices.contains(item.tag), menuActions[item.tag].id == ScreenshotShortcut.actionID
+        else { return false }
+
+        // The runner resets Accessibility before launching the packaged app.
+        guard !CGPreflightPostEventAccess() else { return true }
+        invokeMenuAction(item)
+        return lastActionStatus.contains("Screenshot requires ContextBar")
+    }
+
     private func runSmokeTest(markerPath: String) {
         showStartupPanel()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
@@ -876,12 +900,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             let priorityPassed = BarActions.verifyStripOrdering()
             let feedbackPassed = LevelFeedback.verifyPresentation()
             let playbackPassed = self.overlay?.verifyPlaybackUpdatesInPlace() == true
+            let screenshotPassed = self.verifyScreenshotDispatch()
             let updatePassed = AppUpdates.verifyReleaseSelection() && AppUpdates.verifyCheckFrequency()
             let settingsPassed = self.verifyExperimentalPreference()
             let pressPassed = TrackpadPressMonitor.verifyPressDispatch()
             let videoPassed = self.overlay?.verifyVideoTimelineContinuity() == true
-            guard compactPassed, inlinePassed, stableSplitPassed, chromiumPassed, priorityPassed, feedbackPassed, playbackPassed, settingsPassed, updatePassed, pressPassed, videoPassed else {
-                let reason = "Control actions: compact and selected trackpad=\(compactPassed), inline=\(inlinePassed), stable split=\(stableSplitPassed), Chromium commands=\(chromiumPassed), control priority=\(priorityPassed), level feedback=\(feedbackPassed), playback swap=\(playbackPassed), experimental settings=\(settingsPassed), update selection=\(updatePassed), press compatibility=\(pressPassed), video timeline=\(videoPassed)."
+            guard compactPassed, inlinePassed, stableSplitPassed, chromiumPassed, priorityPassed, feedbackPassed, playbackPassed, screenshotPassed, settingsPassed, updatePassed, pressPassed, videoPassed else {
+                let reason = "Control actions: compact and selected trackpad=\(compactPassed), inline=\(inlinePassed), stable split=\(stableSplitPassed), Chromium commands=\(chromiumPassed), control priority=\(priorityPassed), level feedback=\(feedbackPassed), playback swap=\(playbackPassed), Screenshot shortcut=\(screenshotPassed), experimental settings=\(settingsPassed), update selection=\(updatePassed), press compatibility=\(pressPassed), video timeline=\(videoPassed)."
                 try? Data(reason.utf8).write(to: URL(fileURLWithPath: markerPath + ".error"))
                 exit(EXIT_FAILURE)
             }
