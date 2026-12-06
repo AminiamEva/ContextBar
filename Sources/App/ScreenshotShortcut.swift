@@ -41,13 +41,24 @@ enum ScreenshotShortcut {
         return events
     }
 
-    static func verifyEvents() -> Bool {
-        guard let events = makeEvents() else { return false }
-        let keys = [kVK_Command, kVK_Shift, kVK_ANSI_5, kVK_ANSI_5, kVK_Shift, kVK_Command]
+    static func eventTestFailure() -> String? {
+        guard let events = makeEvents() else { return "Could not create Quartz keyboard events." }
+        let keys = events.map { $0.getIntegerValueField(.keyboardEventKeycode) }
+        let expectedKeys = [kVK_Command, kVK_Shift, kVK_ANSI_5, kVK_ANSI_5, kVK_Shift, kVK_Command]
+        guard keys == expectedKeys.map({ Int64($0) }) else { return "Unexpected key codes: \(keys)." }
+        let types = events.map(\.type)
+        let expected: [CGEventType] = [.keyDown, .keyDown, .keyDown, .keyUp, .keyUp, .keyUp]
+        for index in types.indices where types[index] != expected[index] {
+            // Quartz can use flagsChanged for modifier keys.
+            guard keys[index] != Int64(kVK_ANSI_5), types[index] == .flagsChanged
+            else { return "Unexpected event types: \(types.map(\.rawValue))." }
+        }
         let shortcut: CGEventFlags = [.maskCommand, .maskShift]
         let flags: [CGEventFlags] = [.maskCommand, shortcut, shortcut, shortcut, .maskCommand, []]
-        return events.map(\.type) == [.keyDown, .keyDown, .keyDown, .keyUp, .keyUp, .keyUp]
-            && events.map { $0.getIntegerValueField(.keyboardEventKeycode) } == keys.map { Int64($0) }
-            && events.map(\.flags) == flags
+        let relevant: CGEventFlags = [.maskCommand, .maskShift, .maskAlternate, .maskControl]
+        guard events.map({ $0.flags.intersection(relevant) }) == flags else {
+            return "Unexpected modifiers: \(events.map { $0.flags.rawValue })."
+        }
+        return nil
     }
 }

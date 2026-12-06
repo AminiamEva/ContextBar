@@ -837,17 +837,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         return experimentalProgressEnabled && overlay?.experimentalProgressEnabled == true && !preview.isHidden
     }
 
-    private func verifyScreenshotDispatch() -> Bool {
-        guard ScreenshotShortcut.verifyEvents(), let menu = statusItem.menu,
+    private func screenshotDispatchFailure() -> String? {
+        if let failure = ScreenshotShortcut.eventTestFailure() { return failure }
+        guard let menu = statusItem.menu,
               let item = menu.items.first(where: { $0.title == "Screenshot" && $0.target === self }),
               item.action == #selector(invokeMenuAction(_:)),
               menuActions.indices.contains(item.tag), menuActions[item.tag].id == ScreenshotShortcut.actionID
-        else { return false }
+        else { return "The Screenshot menu item was not wired to the shortcut." }
 
         // The runner resets Accessibility before launching the packaged app.
-        guard !CGPreflightPostEventAccess() else { return true }
+        guard !CGPreflightPostEventAccess() else { return nil }
         invokeMenuAction(item)
-        return lastActionStatus.contains("Screenshot requires ContextBar")
+        return lastActionStatus.contains("Screenshot requires ContextBar") ? nil : lastActionStatus
     }
 
     private func runSmokeTest(markerPath: String) {
@@ -900,13 +901,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             let priorityPassed = BarActions.verifyStripOrdering()
             let feedbackPassed = LevelFeedback.verifyPresentation()
             let playbackPassed = self.overlay?.verifyPlaybackUpdatesInPlace() == true
-            let screenshotPassed = self.verifyScreenshotDispatch()
+            let screenshotFailure = self.screenshotDispatchFailure()
             let updatePassed = AppUpdates.verifyReleaseSelection() && AppUpdates.verifyCheckFrequency()
             let settingsPassed = self.verifyExperimentalPreference()
             let pressPassed = TrackpadPressMonitor.verifyPressDispatch()
             let videoPassed = self.overlay?.verifyVideoTimelineContinuity() == true
-            guard compactPassed, inlinePassed, stableSplitPassed, chromiumPassed, priorityPassed, feedbackPassed, playbackPassed, screenshotPassed, settingsPassed, updatePassed, pressPassed, videoPassed else {
-                let reason = "Control actions: compact and selected trackpad=\(compactPassed), inline=\(inlinePassed), stable split=\(stableSplitPassed), Chromium commands=\(chromiumPassed), control priority=\(priorityPassed), level feedback=\(feedbackPassed), playback swap=\(playbackPassed), Screenshot shortcut=\(screenshotPassed), experimental settings=\(settingsPassed), update selection=\(updatePassed), press compatibility=\(pressPassed), video timeline=\(videoPassed)."
+            guard compactPassed, inlinePassed, stableSplitPassed, chromiumPassed, priorityPassed, feedbackPassed, playbackPassed, screenshotFailure == nil, settingsPassed, updatePassed, pressPassed, videoPassed else {
+                let reason = "Control actions: compact and selected trackpad=\(compactPassed), inline=\(inlinePassed), stable split=\(stableSplitPassed), Chromium commands=\(chromiumPassed), control priority=\(priorityPassed), level feedback=\(feedbackPassed), playback swap=\(playbackPassed), Screenshot shortcut=\(screenshotFailure ?? "passed"), experimental settings=\(settingsPassed), update selection=\(updatePassed), press compatibility=\(pressPassed), video timeline=\(videoPassed)."
                 try? Data(reason.utf8).write(to: URL(fileURLWithPath: markerPath + ".error"))
                 exit(EXIT_FAILURE)
             }
