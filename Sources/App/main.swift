@@ -8,7 +8,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private var overlay: MenuBarOverlay?
     private let pinned = PinnedApplications()
-    private lazy var levelFeedback = LevelFeedback()
+    private var levelFeedback: LevelFeedback?
     private let modifierMonitor = ModifierMonitor()
     private let touchBackend = MultitouchBackend()
     private let pressMonitor = TrackpadPressMonitor()
@@ -90,6 +90,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
             overlay = MenuBarOverlay(anchor: button)
             overlay?.actionInvoked = { [weak self] action in self?.perform(action) }
+            overlay?.presentationDidClear = { [weak self] in self?.levelFeedback?.hide() }
             overlay?.layoutDidInvalidate = { [weak self] in self?.cancelTrackpadSelection() }
             overlay?.layoutDidUpdate = { [weak self] in
                 guard let self, self.modifierMonitor.optionDown else { return }
@@ -97,6 +98,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             }
             overlay?.sliderActionFinished = { [weak self] title, accepted in
                 self?.actionFinished(title, accepted: accepted)
+                self?.overlay?.showActionFeedback(for: nil, accepted: accepted)
             }
             pressMonitor.claimTaggedTapEvent = { [weak self] in self?.touchBackend.claimRecentTapEvent() == true }
             pressMonitor.prepareAction = { [weak self] in self?.prepareTrackpadPress() }
@@ -145,6 +147,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
     func applicationWillTerminate(_ notification: Notification) {
         updateTimer?.invalidate()
+        levelFeedback?.hide()
         if !restarting, !updateInstallerLaunched, AppUpdates.automatic, AppUpdates.pending() != nil {
             _ = startUpdateInstaller(relaunch: false)
         }
@@ -570,6 +573,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     }
 
     private func perform(_ action: BarAction) {
+        let context = overlay?.feedbackContext
         let accepted = action.perform()
         if action.id == ScreenshotShortcut.actionID {
             let status = accepted ? "Sent the macOS Screenshot shortcut."
@@ -579,10 +583,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         } else {
             actionFinished(action.title, accepted: accepted)
         }
-        if let control = action.levelFeedback, let anchor = statusItem.button {
-            levelFeedback.show(control, accepted: accepted, attachedTo: anchor)
-        }
         if action.id == BarActions.playbackID { overlay?.playbackActionInvoked() }
+        guard overlay?.feedbackContext == context else { return }
+        overlay?.showActionFeedback(for: action.id, accepted: accepted)
+        if let control = action.levelFeedback, let anchor = statusItem.button {
+            if levelFeedback == nil { levelFeedback = LevelFeedback() }
+            levelFeedback?.show(control, accepted: accepted, attachedTo: anchor)
+        }
     }
 
     private func actionFinished(_ title: String, accepted: Bool) {
@@ -591,7 +598,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
     private func setLastActionStatus(_ status: String) {
         lastActionStatus = status
-        statusItem.button?.toolTip = status
         updateStartupPanel()
     }
 
@@ -602,8 +608,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         let image = NSImage(systemSymbolName: name, accessibilityDescription: label)
         statusItem.button?.image = image
         statusItem.button?.title = image == nil ? "CB" : ""
-        statusItem.button?.toolTip = !down && !lastActionStatus.isEmpty ? lastActionStatus : label
-        statusItem.button?.contentTintColor = down ? .controlAccentColor : nil
         if down, let overlay, overlay.trackpadControlCount > 0 {
             trackpadProbe?.cancel()
             let result = touchBackend.start(topFraction: Float(topPercentage) / 100,
@@ -662,7 +666,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         }
         let symbol = position == nil ? (touched ? "hand.point.up.left" : "option") : "hand.tap"
         statusItem.button?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: trackpadStatus)
-        statusItem.button?.toolTip = trackpadStatus
         updateStartupPanel()
     }
 
@@ -809,11 +812,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             button.frame.midY == segment.bounds.midY &&
             segment.hitTest(NSPoint(x: button.frame.midX, y: button.frame.midY)) === button
         }) else { return false }
+        let staticHelp = statusItem.button?.toolTip
         buttons[0].performClick(nil)
-        guard lastActionStatus == "Last action: First — accepted." else { return false }
+        guard statusItem.button?.toolTip == staticHelp, buttons[0].toolTip == "First",
+              lastActionStatus == "Last action: First — accepted." else { return false }
         buttons[1].performClick(nil)
         return withExtendedLifetime(window) {
-            performed == ["first", "second"] && lastActionStatus == "Last action: Second — could not confirm."
+            performed == ["first", "second"] && buttons[1].toolTip == "Second"
+                && statusItem.button?.toolTip == staticHelp && lastActionStatus == "Last action: Second — could not confirm."
         }
     }
 
@@ -899,15 +905,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             let stableSplitPassed = self.overlay?.verifySplitPreservesControlsDuringRefresh() == true
             let chromiumPassed = BarActions.verifyChromiumCommandMatching()
             let priorityPassed = BarActions.verifyStripOrdering()
-            let feedbackPassed = LevelFeedback.verifyPresentation()
+            let feedbackPassed = self.statusItem.button.map { LevelFeedback.verifyPresentation(attachedTo: $0) } == true
+            let tooltipPassed = self.overlay?.verifyFeedbackLifecycle() == true
             let playbackPassed = self.overlay?.verifyPlaybackUpdatesInPlace() == true
             let screenshotFailure = self.screenshotDispatchFailure()
             let updatePassed = AppUpdates.verifyReleaseSelection() && AppUpdates.verifyCheckFrequency()
             let settingsPassed = self.verifyExperimentalPreference()
             let pressPassed = TrackpadPressMonitor.verifyPressDispatch()
             let videoPassed = self.overlay?.verifyVideoTimelineContinuity() == true
-            guard compactPassed, inlinePassed, stableSplitPassed, chromiumPassed, priorityPassed, feedbackPassed, playbackPassed, screenshotFailure == nil, settingsPassed, updatePassed, pressPassed, videoPassed else {
-                let reason = "Control actions: compact and selected trackpad=\(compactPassed), inline=\(inlinePassed), stable split=\(stableSplitPassed), Chromium commands=\(chromiumPassed), control priority=\(priorityPassed), level feedback=\(feedbackPassed), playback swap=\(playbackPassed), Screenshot shortcut=\(screenshotFailure ?? "passed"), experimental settings=\(settingsPassed), update selection=\(updatePassed), press compatibility=\(pressPassed), video timeline=\(videoPassed)."
+            guard compactPassed, inlinePassed, stableSplitPassed, chromiumPassed, priorityPassed, feedbackPassed, tooltipPassed, playbackPassed, screenshotFailure == nil, settingsPassed, updatePassed, pressPassed, videoPassed else {
+                let reason = "Control actions: compact and selected trackpad=\(compactPassed), inline=\(inlinePassed), stable split=\(stableSplitPassed), Chromium commands=\(chromiumPassed), control priority=\(priorityPassed), level feedback=\(feedbackPassed), tooltip cleanup=\(tooltipPassed), playback swap=\(playbackPassed), Screenshot shortcut=\(screenshotFailure ?? "passed"), experimental settings=\(settingsPassed), update selection=\(updatePassed), press compatibility=\(pressPassed), video timeline=\(videoPassed)."
                 try? Data(reason.utf8).write(to: URL(fileURLWithPath: markerPath + ".error"))
                 exit(EXIT_FAILURE)
             }

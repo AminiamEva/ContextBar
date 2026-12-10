@@ -59,23 +59,37 @@ final class LevelFeedback {
         update(control, level: readLevel(), accepted: accepted)
         if !panel.isVisible { panel.orderFrontRegardless() }
 
-        refreshTimer?.invalidate()
+        cancelTimers()
         if accepted {
             // Some displays and audio devices report the new level after the write returns.
-            let timer = Timer(timeInterval: 0.15, repeats: false) { [weak self] _ in
-                self?.update(control, level: readLevel(), accepted: true)
+            let timer = Timer(timeInterval: 0.15, repeats: false) { [weak self] timer in
+                guard let self, self.refreshTimer === timer else { return }
+                self.refreshTimer = nil
+                self.update(control, level: readLevel(), accepted: true)
             }
             refreshTimer = timer
             RunLoop.main.add(timer, forMode: .common)
         }
 
-        dismissTimer?.invalidate()
-        let timer = Timer(timeInterval: 1.25, repeats: false) { [weak self] _ in
-            self?.panel.orderOut(nil)
+        let timer = Timer(timeInterval: 1.25, repeats: false) { [weak self] timer in
+            guard let self, self.dismissTimer === timer else { return }
+            self.hide()
         }
         timer.tolerance = 0.12
         dismissTimer = timer
         RunLoop.main.add(timer, forMode: .common)
+    }
+
+    func hide() {
+        cancelTimers()
+        panel.orderOut(nil)
+    }
+
+    private func cancelTimers() {
+        refreshTimer?.invalidate()
+        refreshTimer = nil
+        dismissTimer?.invalidate()
+        dismissTimer = nil
     }
 
     private func update(_ control: SystemSlider, level: CGFloat?, accepted: Bool) {
@@ -91,14 +105,25 @@ final class LevelFeedback {
         meter.setAccessibilityLabel(label)
     }
 
-    static func verifyPresentation() -> Bool {
+    static func verifyPresentation(attachedTo anchor: NSStatusBarButton) -> Bool {
         let feedback = LevelFeedback()
         feedback.update(.volume, level: 0.625, accepted: true)
         guard feedback.title.stringValue == "Volume", feedback.detail.stringValue == "63%",
               feedback.meter.doubleValue == 0.625, !feedback.meter.isHidden,
               feedback.panel.ignoresMouseEvents, !feedback.panel.canBecomeKey else { return false }
         feedback.update(.brightness, level: nil, accepted: false)
-        return feedback.title.stringValue == "Brightness" && feedback.detail.stringValue == "Couldn’t adjust"
-            && feedback.meter.isHidden
+        guard feedback.title.stringValue == "Brightness", feedback.detail.stringValue == "Couldn’t adjust",
+              feedback.meter.isHidden else { return false }
+
+        guard anchor.window?.screen != nil || NSScreen.main != nil else { return true }
+        defer { feedback.hide() }
+        feedback.show(.volume, accepted: true, attachedTo: anchor)
+        guard feedback.panel.isVisible, let refresh = feedback.refreshTimer,
+              let dismiss = feedback.dismissTimer else { return false }
+        feedback.show(.brightness, accepted: true, attachedTo: anchor)
+        guard !refresh.isValid, !dismiss.isValid, let current = feedback.dismissTimer else { return false }
+        feedback.hide()
+        return !current.isValid && feedback.refreshTimer == nil
+            && feedback.dismissTimer == nil && !feedback.panel.isVisible
     }
 }

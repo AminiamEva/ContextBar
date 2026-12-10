@@ -10,6 +10,7 @@ final class StripSegmentView: NSView {
     private var buttons: [StripButton] = []
     private var actions: [BarAction] = []
     private var currentProgress: CGFloat?
+    var timelineHelp: String?
     private var pointerTracking = false
     private var pointerInside = false
     private var tracking: NSTrackingArea?
@@ -26,7 +27,8 @@ final class StripSegmentView: NSView {
         super.init(frame: CGRect(origin: .zero, size: slice.frame.size))
         updateControls(slice: slice, logicalWidth: logicalWidth, firstControl: firstControl,
                        controls: controls, animate: false)
-        toolTip = progress == nil ? nil : "Playback position"
+        timelineHelp = progress == nil ? nil : "Playback position"
+        toolTip = timelineHelp
     }
 
     required init?(coder: NSCoder) { nil }
@@ -47,7 +49,9 @@ final class StripSegmentView: NSView {
         self.firstControl = firstControl
 
         while buttons.count > controls.count {
-            buttons.removeLast().removeFromSuperview()
+            let button = buttons.removeLast()
+            button.clearStaticHelp()
+            button.removeFromSuperview()
         }
 
         for (index, action) in controls.enumerated() {
@@ -83,6 +87,23 @@ final class StripSegmentView: NSView {
         actions[offset] = action
         buttons[offset].presentStripAction(action, replacing: previous,
                                             size: iconPointSize(height: slice.frame.height), animate: false)
+    }
+
+    func button(at index: Int) -> NSButton? {
+        let offset = index - firstControl
+        return buttons.indices.contains(offset) ? buttons[offset] : nil
+    }
+
+    func setStaticHelpVisible(_ visible: Bool) {
+        if visible {
+            if toolTip != timelineHelp { toolTip = timelineHelp }
+            for (button, action) in zip(buttons, actions) where button.toolTip != action.title {
+                button.toolTip = action.title
+            }
+        } else {
+            clearStaticHelp()
+            buttons.forEach { $0.clearStaticHelp() }
+        }
     }
 
     private func iconPointSize(height: CGFloat) -> CGFloat { min(18, max(13, height * 0.53)) }
@@ -192,7 +213,11 @@ enum StripPalette {
     static let rail = NSColor.labelColor.withAlphaComponent(0.19)
 }
 
-private final class StripButton: NSButton {
+final class StripButton: NSButton {
+    var actionFeedback: Bool? {
+        didSet { if oldValue != actionFeedback { needsDisplay = true } }
+    }
+
     var isTrackpadSelected = false {
         didSet { if oldValue != isTrackpadSelected { needsDisplay = true } }
     }
@@ -239,18 +264,29 @@ private final class StripButton: NSButton {
             (pressing ? StripPalette.pressed : StripPalette.hover).setFill()
             background.fill()
         }
+        if let actionFeedback {
+            (actionFeedback ? StripPalette.pressed : NSColor.systemRed.withAlphaComponent(0.28)).setFill()
+            background.fill()
+        }
         super.draw(dirtyRect)
     }
 }
 
+extension NSView {
+    func clearStaticHelp() {
+        toolTip = nil
+        removeAllToolTips()
+    }
+}
 
 extension NSButton {
     func presentStripAction(_ action: BarAction, replacing previous: BarAction?, size: CGFloat,
                             sizeChanged: Bool = false, animate: Bool) {
-        if previous?.title != action.title {
+        if toolTip != action.title {
+            clearStaticHelp()
             toolTip = action.title
-            setAccessibilityLabel(action.title)
         }
+        if previous?.title != action.title { setAccessibilityLabel(action.title) }
         let iconChanged = previous?.symbol != action.symbol
         guard iconChanged || sizeChanged || (image == nil && previous?.title != action.title) else { return }
 

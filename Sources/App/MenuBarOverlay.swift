@@ -58,6 +58,10 @@ final class MenuBarOverlay: NSObject {
     private var refreshTimer: Timer?
     private var occupancyTimer: Timer?
     private var playbackTimer: Timer?
+    private var feedbackTimer: Timer?
+    private weak var feedbackButton: NSButton?
+    private(set) var feedbackContext = 0
+    var presentationDidClear: (() -> Void)?
     private var lastMediaProbe: TimeInterval = 0
     private var verifyOccupancy: (() -> Void)?
     private var sessionActive = true
@@ -123,6 +127,10 @@ final class MenuBarOverlay: NSObject {
 
         let notifications = NotificationCenter.default
         notifications.addObserver(self, selector: #selector(environmentChanged(_:)), name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        for name in [NSWindow.willEnterFullScreenNotification, NSWindow.willExitFullScreenNotification,
+                     NSWindow.didEnterFullScreenNotification, NSWindow.didExitFullScreenNotification] {
+            notifications.addObserver(self, selector: #selector(environmentChanged(_:)), name: name, object: nil)
+        }
         if let window = anchor.window {
             notifications.addObserver(self, selector: #selector(environmentChanged(_:)), name: NSWindow.didMoveNotification, object: window)
             notifications.addObserver(self, selector: #selector(environmentChanged(_:)), name: NSWindow.didChangeOcclusionStateNotification, object: window)
@@ -189,6 +197,8 @@ final class MenuBarOverlay: NSObject {
     func setOptionDown(_ down: Bool) {
         optionDown = down
         if !down {
+            clearPresentation()
+            restoreStaticHelp()
             if pendingFocusRefresh {
                 pendingFocusRefresh = false
                 invalidate()
@@ -260,10 +270,83 @@ final class MenuBarOverlay: NSObject {
 
     private func refreshSelection() {
         segments.forEach { $0.setSelection(selection) }
+        if anchor !== feedbackButton { restoreTint(of: anchor) }
         for item in compactButtons where item.isVisible {
-            guard let button = item.button else { continue }
-            button.contentTintColor = button.tag == selection ? .controlAccentColor : nil
+            guard let button = item.button, button !== feedbackButton else { continue }
+            restoreTint(of: button)
         }
+    }
+
+    private func restoreTint(of button: NSButton) {
+        let selected = button === anchor ? optionDown : button.tag == selection
+        button.contentTintColor = selected ? .controlAccentColor : nil
+    }
+
+    func showActionFeedback(for actionID: String?, accepted: Bool) {
+        guard sessionActive, !sleeping else { return }
+        clearActionFeedback()
+        let index = displayedActions.firstIndex { $0.id == actionID }
+        let compactButton = index.flatMap { index in
+            compactButtons.first { $0.isVisible && $0.button?.tag == index }?.button
+        }
+        let inlineButton = index.flatMap { index in segments.lazy.compactMap { $0.button(at: index) }.first }
+        let button: NSButton = inlineButton ?? compactButton ?? anchor
+        feedbackButton = button
+        if let strip = button as? StripButton {
+            strip.actionFeedback = accepted
+        } else {
+            button.contentTintColor = accepted ? .controlAccentColor : .systemRed
+        }
+        let timer = Timer(timeInterval: 0.32, repeats: false) { [weak self] timer in
+            guard let self, self.feedbackTimer === timer else { return }
+            self.clearActionFeedback()
+        }
+        timer.tolerance = 0.03
+        feedbackTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
+    private func clearActionFeedback() {
+        feedbackTimer?.invalidate()
+        feedbackTimer = nil
+        if let strip = feedbackButton as? StripButton {
+            strip.actionFeedback = nil
+        } else if let feedbackButton {
+            restoreTint(of: feedbackButton)
+        }
+        feedbackButton = nil
+    }
+
+    private func restoreStaticHelp() {
+        guard sessionActive, !sleeping, retainBoundsUntil == nil,
+              anchor.window?.occlusionState.contains(.visible) != false else { return }
+        setStaticHelpVisible(true)
+    }
+
+    private func setStaticHelpVisible(_ visible: Bool) {
+        if visible {
+            if anchor.toolTip != "ContextBar" { anchor.toolTip = "ContextBar" }
+        } else {
+            anchor.clearStaticHelp()
+        }
+        segments.forEach { $0.setStaticHelpVisible(visible) }
+        for (slot, item) in compactButtons.enumerated() where item.isVisible {
+            guard let button = item.button else { continue }
+            let index = compactButtonActions.count - 1 - slot
+            if visible, compactButtonActions.indices.contains(index) {
+                let title = compactButtonActions[index].title
+                if button.toolTip != title { button.toolTip = title }
+            } else {
+                button.clearStaticHelp()
+            }
+        }
+    }
+
+    private func clearPresentation() {
+        feedbackContext += 1
+        clearActionFeedback()
+        setStaticHelpVisible(false)
+        presentationDidClear?()
     }
 
     private func refreshProgress() {
@@ -273,6 +356,7 @@ final class MenuBarOverlay: NSObject {
     }
 
     private func hideStrip(keepingPanels: Bool = false) {
+        clearInteraction()
         if !keepingPanels {
             panels.forEach { $0.orderOut(nil) }
             occupancyTimer?.invalidate()
@@ -281,10 +365,10 @@ final class MenuBarOverlay: NSObject {
         }
         if compactItem?.isVisible == true { compactItem?.isVisible = false }
         compactButtons.filter(\.isVisible).forEach { $0.isVisible = false }
-        clearInteraction()
     }
 
     private func clearInteraction() {
+        clearPresentation()
         playbackTimer?.invalidate()
         playbackTimer = nil
         layoutDidInvalidate?()
@@ -304,14 +388,19 @@ final class MenuBarOverlay: NSObject {
     }
 
     @objc private func environmentChanged(_ notification: Notification) {
-        if notification.name == NSWorkspace.didActivateApplicationNotification,
-           NSWorkspace.shared.frontmostApplication?.processIdentifier == getpid() { return }
-        if hasCompactControls,
-           notification.name == NSWindow.didMoveNotification
-             || notification.name == NSWindow.didChangeOcclusionStateNotification { return }
+        if notification.name == NSWorkspace.didActivateApplicationNotification {
+            let application = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            if (application ?? NSWorkspace.shared.frontmostApplication)?.processIdentifier == getpid() { return }
+        }
         let anchorHidden = notification.name == NSWindow.didChangeOcclusionStateNotification
             && anchor.window?.occlusionState.contains(.visible) == false
-        invalidate(hideImmediately: notification.name == NSApplication.didChangeScreenParametersNotification || anchorHidden)
+        if !anchorHidden, hasCompactControls,
+           [NSWindow.didMoveNotification, NSWindow.didChangeOcclusionStateNotification].contains(notification.name) {
+            return
+        }
+        let hideImmediately = notification.name == NSApplication.didChangeScreenParametersNotification || anchorHidden
+        if !hideImmediately { clearPresentation() }
+        invalidate(hideImmediately: hideImmediately)
     }
 
     @objc private func sessionResigned(_ notification: Notification) {
@@ -344,6 +433,7 @@ final class MenuBarOverlay: NSObject {
     private func updateLayout(allowBoundsRetry: Bool = true) {
         let oldVersion = layoutVersion
         defer {
+            restoreStaticHelp()
             if layoutVersion != oldVersion { layoutDidUpdate?() }
         }
         guard sessionActive, !sleeping else {
@@ -544,6 +634,7 @@ final class MenuBarOverlay: NSObject {
         let deadline = retainBoundsUntil ?? now + 0.18
         guard now < deadline else { return false }
         retainBoundsUntil = deadline
+        clearPresentation()
         panels.forEach { $0.ignoresMouseEvents = true }
         scheduleRefresh(after: min(0.065, deadline - now))
         return true
@@ -737,6 +828,83 @@ final class MenuBarOverlay: NSObject {
         return performed == ["first", "second", "second", "third"]
     }
 
+    func verifyFeedbackLifecycle() -> Bool {
+        let spans = [CGRect(x: 10, y: 45, width: 90, height: 30),
+                     CGRect(x: 120, y: 45, width: 90, height: 30)]
+        guard let layout = MenuBarGeometry.buttons(in: spans, count: 2, requireSplit: true) else { return false }
+        let original = actionInvoked
+        let wasOptionDown = optionDown
+        defer {
+            actionInvoked = original
+            hideStrip()
+            setOptionDown(wasOptionDown)
+            refreshNow()
+        }
+        actionInvoked = { [weak self] action in
+            self?.showActionFeedback(for: action.id, accepted: action.perform())
+        }
+        let find = BarAction(id: "find", symbol: "magnifyingglass", title: "Find") { true }
+        let back = BarAction(id: "back", symbol: "chevron.left", title: "Back") { false }
+        let actions = [find, back]
+        show(layout, progress: nil, actions: actions)
+        guard let findButton = segments.first?.button(at: 0) as? StripButton,
+              let backButton = segments.last?.button(at: 1) as? StripButton
+        else { return false }
+
+        findButton.performClick(nil)
+        guard findButton.actionFeedback == true, findButton.toolTip == "Find",
+              let firstTimer = feedbackTimer else { return false }
+        setOptionDown(true)
+        setSelection(1, position: 0.75)
+        guard let tap = selectedAction() else { return false }
+        tap()
+        guard !firstTimer.isValid, findButton.actionFeedback == nil, backButton.actionFeedback == false,
+              backButton.toolTip == "Back", let currentTimer = feedbackTimer else { return false }
+        currentTimer.fire()
+        guard feedbackTimer == nil, backButton.actionFeedback == nil else { return false }
+
+        tap()
+        setOptionDown(false)
+        guard feedbackTimer == nil, backButton.actionFeedback == nil else { return false }
+
+        findButton.performClick(nil)
+        environmentChanged(Notification(name: NSWorkspace.activeSpaceDidChangeNotification))
+        guard feedbackTimer == nil, findButton.actionFeedback == nil,
+              findButton.toolTip == nil, anchor.toolTip == nil else { return false }
+        show(layout, progress: nil, actions: actions)
+        guard findButton.toolTip == "Find" else { return false }
+
+        if let otherApp = NSWorkspace.shared.runningApplications.first(where: { $0.processIdentifier != getpid() }) {
+            findButton.performClick(nil)
+            environmentChanged(Notification(name: NSWorkspace.didActivateApplicationNotification, userInfo: [
+                NSWorkspace.applicationUserInfoKey: otherApp
+            ]))
+            guard feedbackTimer == nil, findButton.actionFeedback == nil, findButton.toolTip == nil else { return false }
+            show(layout, progress: nil, actions: actions)
+        }
+
+        backButton.performClick(nil)
+        environmentChanged(Notification(name: NSWindow.willEnterFullScreenNotification))
+        guard feedbackTimer == nil, backButton.actionFeedback == nil, backButton.toolTip == nil else { return false }
+
+        // Reuse the slot with a different action and then hide it.
+        let next = BarAction(id: "next", symbol: "chevron.right", title: "Next") { true }
+        show(layout, progress: nil, actions: [find, next])
+        guard backButton.toolTip == "Next" else { return false }
+        backButton.performClick(nil)
+        hideStrip()
+        guard backButton.actionFeedback == nil, backButton.toolTip == nil,
+              panels.allSatisfy({ !$0.isVisible }), feedbackTimer == nil else { return false }
+
+        showCompactButtons(actions)
+        guard let compact = compactButtons.first(where: { $0.isVisible && $0.button?.tag == 0 })?.button,
+              compact.toolTip == "Find" else { return false }
+        compact.performClick(nil)
+        guard feedbackButton === compact, feedbackTimer != nil, compact.toolTip == "Find" else { return false }
+        hideStrip()
+        return compact.toolTip == nil && compact.contentTintColor == nil && feedbackTimer == nil
+    }
+
     func verifyPlaybackUpdatesInPlace() -> Bool {
         let spans = [CGRect(x: 10, y: 45, width: 90, height: 30),
                      CGRect(x: 120, y: 45, width: 90, height: 30)]
@@ -855,6 +1023,7 @@ final class MenuBarOverlay: NSObject {
     private func showCompact(_ layout: StripLayout, progress: CGFloat?) {
         guard let slice = layout.slices.first else { return }
         if timelineEnabled, compactItem?.isVisible == true, let progress {
+            compactView?.timelineHelp = systemSlider?.title ?? "Playback position"
             committedProgress = progress
             refreshProgress()
             return
@@ -883,7 +1052,7 @@ final class MenuBarOverlay: NSObject {
         button.target = self
         button.action = #selector(clickCompactSlider(_:))
         button.setAccessibilityLabel(systemSlider?.title ?? "Playback Position")
-        if let systemSlider, progress != nil { view.toolTip = systemSlider.title }
+        if let systemSlider, progress != nil { view.timelineHelp = systemSlider.title }
         view.frame = CGRect(origin: .zero, size: CGSize(width: layout.logicalWidth, height: slice.frame.height))
         view.autoresizingMask = [.height]
         button.addSubview(view)
@@ -947,7 +1116,7 @@ final class MenuBarOverlay: NSObject {
                 view = StripSegmentView(slice: slice, logicalWidth: layout.logicalWidth,
                                         firstControl: firstControl, controls: controls, progress: progress)
             }
-            if let systemSlider, progress != nil { view.toolTip = systemSlider.title }
+            if let systemSlider, progress != nil { view.timelineHelp = systemSlider.title }
             view.actionInvoked = { [weak self] action in
                 guard let self, self.layoutVersion == version else { return }
                 self.actionInvoked?(action)
